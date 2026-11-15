@@ -18,11 +18,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
-/**
- * The HTTP API: three endpoints that turn HTTP requests into BookingService calls and back,
- * and GET /stats with what the searches cost. It lives outside the four modules and uses only
- * their public contracts (HotelServiceProvider decides which classes stand behind them).
- */
+
 final class HotelApiController extends Controller
 {
     private const FIELDS = ['guestName', 'guestEmail', 'room', 'checkIn', 'checkOut'];
@@ -41,13 +37,11 @@ final class HotelApiController extends Controller
     ) {
     }
 
-    /** GET /stats: what the searches cost since the cache was last cleared (P08). */
     public function stats(): JsonResponse
     {
         return response()->json($this->stats->asArray());
     }
 
-    /** GET /rooms/availability?checkIn=...&checkOut=...&limit=20&after=R7 (R1) */
     public function availability(Request $request): JsonResponse
     {
         $checkIn = self::parseDate($request->query('checkIn'));
@@ -74,8 +68,7 @@ final class HotelApiController extends Controller
 
         $this->stats->add('searches');
 
-        // Cache-aside (L04): the cache first; only on a miss ask PostgreSQL, then keep a copy.
-        // HOTEL_CACHE=false (in .env) skips the cache, to measure the search without it.
+
         $useCache = (bool) config('hotel.cache');
         $key = $this->cache->key($checkIn, $checkOut);
         $cached = $useCache ? $this->cache->get($key) : null;
@@ -93,7 +86,6 @@ final class HotelApiController extends Controller
             }
         }
 
-        // Cursor pagination (L04): the rooms after the last one the client has seen, in text order.
         $rest = $free
             ->filter(fn (Room $room): bool => strcmp((string) $room->number, $after) > 0)
             ->sortBy(fn (Room $room): string => (string) $room->number, SORT_STRING)
@@ -108,7 +100,6 @@ final class HotelApiController extends Controller
         ]);
     }
 
-    /** POST /reservations (R2, R3, R6) */
     public function reserve(Request $request): JsonResponse
     {
         $body = $request->isJson() ? $request->json()->all() : [];
@@ -146,7 +137,6 @@ final class HotelApiController extends Controller
         return $this->toHttp($result);
     }
 
-    /** DELETE /reservations/{id} (R4) */
     public function cancel(string $id): JsonResponse|Response
     {
         if (! $this->booking->cancel($id)) {
@@ -158,7 +148,6 @@ final class HotelApiController extends Controller
         return response()->noContent();
     }
 
-    /** Turns a booking answer into an HTTP status code and a JSON body (L04). */
     private function toHttp(BookingResult $result): JsonResponse
     {
         return match ($result->outcome) {
@@ -172,7 +161,6 @@ final class HotelApiController extends Controller
         };
     }
 
-    /** A date written exactly like 2026-11-12, otherwise null. */
     private static function parseDate(mixed $text): ?string
     {
         if (! is_string($text) || preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/D', $text, $parts) !== 1) {
