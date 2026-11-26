@@ -19,6 +19,7 @@ use App\Hotel\Reservations\ReservationStore;
 use App\Hotel\Rooms\Internal\EloquentRoomCatalog;
 use App\Hotel\Rooms\RoomCatalog;
 use App\Hotel\Support\NullPause;
+use App\Hotel\Support\SleepPause;
 use App\Hotel\Support\Pause;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Support\ServiceProvider;
@@ -39,7 +40,7 @@ final class HotelServiceProvider extends ServiceProvider
         $this->app->bind(RoomCatalog::class, EloquentRoomCatalog::class);
         $this->app->singleton(NotificationSender::class, EmailNotificationSender::class); // switch to SMS: change this one line
         $this->app->bind(PaymentService::class, SimulatedPaymentService::class);
-        $this->app->bind(Pause::class, NullPause::class);
+        $this->app->bind(Pause::class, fn (): Pause => (float) config("hotel.slow_step", 0) > 0 ? new SleepPause((float) config("hotel.slow_step")) : new NullPause());
         // P09: HOTEL_CONCURRENCY=unprotected|atomic|optimistic|lock (default lock)
         $this->app->bind(ConcurrencyStrategy::class, fn (): ConcurrencyStrategy => ConcurrencyStrategy::from((string) config('hotel.concurrency', 'lock')));
 
