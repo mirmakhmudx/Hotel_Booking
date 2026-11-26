@@ -174,6 +174,7 @@ Booking never reads the cache. Only the free-room search does; PostgreSQL decide
 # P09 design notes
 
 See docs/p09-protect-the-last-seat.md for the trace, the comparison of the three repairs and the evidence.
+Decision: docs/adr-003-booking-concurrency.md (the constraint, the row lock in front of it, the rejected repairs and their costs).
 
 - ReservationStore::placeIfFree() replaces the two calls hasOverlap + save in BookingService::reserve.
 - ConcurrencyStrategy: unprotected (v1, kept to show the bug), atomic, optimistic, lock (default).

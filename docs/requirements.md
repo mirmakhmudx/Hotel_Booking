@@ -29,6 +29,7 @@ Proof:
 - `Omar books R8 15-15 Nov: InvalidDates`
 
 Version 1 had a race: two requests at the same moment could both pass the check. P09 fixes it in the database (see docs/p09-protect-the-last-seat.md).
+The decision and its costs: docs/adr-003-booking-concurrency.md.
 
 ## R4 - Cancel
 A booking can be cancelled. It is kept as Cancelled and no longer blocks the room.
