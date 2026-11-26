@@ -57,8 +57,8 @@ final class NoDoubleBookingConstraint
         if ($conflicts > 0) {
             throw new RuntimeException(
                 "Cannot add the constraint: {$conflicts} pair(s) of Confirmed reservations already share a night "
-                . '(left over from the version 1 race demo). Run `php artisan hotel:demo` (it clears all reservations) '
-                . 'or cancel one booking of each pair, then migrate again.'
+                . '(left over from the version 1 race demo). Cancel one booking of each pair (a real hotel phones one guest), '
+                . 'or on a development database run `php artisan migrate:fresh --seed`, then migrate again.'
             );
         }
 

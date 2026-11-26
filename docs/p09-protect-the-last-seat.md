@@ -48,15 +48,18 @@ Design trade-off: `rooms.version` is a column on a Rooms table used by Reservati
 docker compose up -d            # or your local PostgreSQL
 php artisan migrate             # adds rooms.version and the constraint
 ```
-If `migrate` stops with "pairs of Confirmed reservations already share a night", those rows are left over from the old race demo. Run `php artisan hotel:demo` (clears all reservations), then migrate again. `CREATE EXTENSION btree_gist` needs a user allowed to create extensions (the database owner is enough on PostgreSQL 13+).
+If `migrate` stops with "pairs of Confirmed reservations already share a night", those rows are left over from the old race demo. Cancel one booking of each pair (or, on a development database, `php artisan migrate:fresh --seed`), then migrate again. `CREATE EXTENSION btree_gist` needs a user allowed to create extensions (the database owner is enough on PostgreSQL 13+).
 
 ```bash
 php artisan test                                          # all tests, including the real two-process races
 php artisan test --filter=ConcurrentBookingTest           # only the real races
-php artisan hotel:race --strategy=all --without-constraint --pairs=100   # only the strategy protects
 php artisan hotel:race --strategy=all --pairs=100                        # strategy + constraint (S2: 0 of 100)
-php artisan hotel:demo --race                             # old Fiber demo of the v1 bug
+php artisan hotel:demo --race                             # in memory: "Only one guest has R7."
+php artisan hotel:demo --race --unprotected               # in memory: the version 1 bug, "Double booking!"
 ```
+
+The runs "constraint OFF" in section 4 were a P09 experiment. After it, the option
+`--without-constraint` was removed: no app command drops the constraint any more (ADR-003).
 
 Where the evidence comes from:
 - `ConcurrentBookingTest` and `hotel:race`: **real** - each pair is two PHP processes, two database connections, released together, 100-200 ms between check and save.

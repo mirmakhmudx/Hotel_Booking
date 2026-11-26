@@ -114,9 +114,9 @@ with the room list. The cost is the same: the second booking for a room waits.
   - Only the `atomic` strategy turns a 23P01 refusal into `Unavailable`. In the
     `lock` and `optimistic` paths a refusal, a `TooMuchContention` or a
     `lock_timeout` would reach the guest as a 500.
-  - `hotel:demo --race` and `hotel:race --without-constraint` drop the
-    constraint on the real database for their run, so the app itself still has
-    a path that lifts the rule.
+  - (Fixed after P09) `hotel:demo` now runs on the list store, and
+    `hotel:race` no longer has `--without-constraint`: no app command lifts
+    the rule any more. Only the tests drop it, in the test database.
 - `rooms.version` is a Rooms column used by Reservations code; a table owned by
   Reservations would be a cleaner border.
 

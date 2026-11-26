@@ -7,18 +7,23 @@ namespace App\Console\Commands;
 use App\Console\RaceRunner;
 use App\Hotel\Reservations\ConcurrencyStrategy;
 use App\Hotel\Reservations\Internal\NoDoubleBookingConstraint;
-use App\Hotel\Reservations\Reservation;
 use Illuminate\Console\Command;
 
+/**
+ * P09: the real race, two PHP processes per pair, against the database.
+ * The database constraint always stays ON: this command never drops it (ADR-003).
+ * The runs "without the constraint" were a P09 experiment; their results are in
+ * docs/interleaving.md and docs/p09-protect-the-last-seat.md.
+ */
 final class HotelRace extends Command
 {
     protected $signature = 'hotel:race
         {--strategy=lock : unprotected | atomic | optimistic | lock | all}
         {--pairs=100 : how many pairs of guests (S2 asks for 100)}
         {--pause=200 : milliseconds between the check and the save}
-        {--without-constraint : drop the database constraint for this run, so only the strategy protects}';
+        {--force : do not ask before deleting all reservations}';
 
-    protected $description = 'P09: pairs of guests (two real processes each) book the same room at the same moment (clears all reservations)';
+    protected $description = 'P09: pairs of guests (two real processes each) book the same room at the same moment (DELETES all reservations)';
 
     public function handle(RaceRunner $runner): int
     {
@@ -31,40 +36,31 @@ final class HotelRace extends Command
             return self::FAILURE;
         }
 
+        if (! $this->option('force')
+            && ! $this->confirm('hotel:race deletes ALL reservations in database "' . config('database.connections.' . config('database.default') . '.database') . '". Continue?')) {
+            $this->line('Nothing was changed.');
+
+            return self::FAILURE;
+        }
+
+        if (! NoDoubleBookingConstraint::exists()) {
+            $this->error('The database constraint ' . NoDoubleBookingConstraint::NAME . ' is missing. Run: php artisan migrate');
+
+            return self::FAILURE;
+        }
+
         $names = $this->option('strategy') === 'all'
             ? array_map(static fn (ConcurrencyStrategy $s): string => $s->value, ConcurrencyStrategy::cases())
             : [(string) $this->option('strategy')];
 
-        $without = (bool) $this->option('without-constraint');
         $failed = false;
+        $this->line('Database constraint: ON');
 
-        if ($without) {
-            NoDoubleBookingConstraint::drop();
-        } elseif (! NoDoubleBookingConstraint::exists()) {
-            // A normal run must run with the safety net ON. It is missing only if an earlier run was interrupted.
-            $this->restoreConstraint('The database constraint was missing (an earlier run was interrupted): restored.');
-        }
-
-        try {
-            $this->line('Database constraint: ' . (NoDoubleBookingConstraint::exists() ? 'ON' : 'OFF'));
-
-            foreach ($names as $name) {
-                $failed = $this->runOne(ConcurrencyStrategy::from($name), $runner) || $failed;
-            }
-        } finally {
-            if (! NoDoubleBookingConstraint::exists()) {
-                $this->restoreConstraint('Database constraint restored.'); // always leave the safety net ON
-            }
+        foreach ($names as $name) {
+            $failed = $this->runOne(ConcurrencyStrategy::from($name), $runner) || $failed;
         }
 
         return $failed ? self::FAILURE : self::SUCCESS;
-    }
-
-    private function restoreConstraint(string $message): void
-    {
-        Reservation::truncate(); // left-over double bookings would block the constraint
-        NoDoubleBookingConstraint::add();
-        $this->line($message);
     }
 
     private function runOne(ConcurrencyStrategy $strategy, RaceRunner $runner): bool

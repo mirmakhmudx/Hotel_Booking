@@ -189,3 +189,12 @@ Decision: docs/adr-003-booking-concurrency.md (the constraint, the row lock in f
 - Tests: 52 green (195 assertions).
 - hotel:race, 100 pairs of real processes: unprotected 100 double bookings, atomic insert 93 (without the constraint),
   optimistic 0, row lock 0; with the constraint on: 0 for all four (docs/p09-protect-the-last-seat.md, section 4b).
+
+## Demos after P09
+- `php artisan hotel:demo`: the nine lines, on the list store (in memory). It no longer deletes reservations in PostgreSQL.
+- `php artisan hotel:demo --race`: "Only one guest has R7." (it used to say "Double booking!").
+  The list store checks and saves with no gap in between: that is its in-process lock.
+- `php artisan hotel:demo --race --unprotected`: the version 1 bug, still "Double booking!", in memory only.
+- No app command drops the constraint any more: `hotel:race --without-constraint` was removed,
+  and `hotel:race` asks before it deletes reservations (`--force` skips the question).
+- Tests: 2 more (tests/Feature/HotelDemoCommandTest.php).

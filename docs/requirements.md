@@ -41,7 +41,7 @@ Proof:
 ## R5 - View
 A booking can be looked up by its id.
 Check: R101 -> Maya, R7, 12-14 November, Confirmed.
-Proof: `php artisan hotel:show R101` (after `php artisan hotel:demo --race`) prints `R101: Maya, R7, 12 November - 14 November, Confirmed`
+Proof: `php artisan hotel:show R101` (after request 2 of docs/api-check.md, or run `bash check.sh`) prints `R101: Maya, R7, 12 November - 14 November, Confirmed`
 
 ## R6 - Failed message
 If the confirmation cannot be sent, the booking stays saved and Accepted, and the failure is reported.
