@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hotel booking API
-  version: 1.1.0
+  version: 1.2.0
   description: Search free rooms, book a room, cancel a booking. Errors use problem details (RFC 9457).
 servers:
   - url: http://localhost:5080
@@ -52,6 +52,15 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
           description: Unavailable. The room is booked for at least one night of this stay.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: Busy. Too many bookings for this room at the same moment (lock timeout, deadlock or every optimistic attempt lost). Nothing was saved; try again after Retry-After seconds.
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              example: 1
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -132,7 +141,7 @@ components:
       properties:
         title:
           type: string
-          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound]
+          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, Busy]
           description: The error's name. Clients compare this value; detail is a sentence for people and may change.
         status: { type: integer, example: 409 }
         detail: { type: string }

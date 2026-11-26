@@ -1,5 +1,7 @@
-# The hotel booking app's database. Start: docker compose up -d   Stop: docker compose down
-# The host port is 5433 so it never clashes with a PostgreSQL already installed on your Mac (port 5432).
+# The hotel booking app's database and cache. Start: docker compose up -d   Stop: docker compose down
+# Host ports: PostgreSQL 5433 (never clashes with a PostgreSQL already installed on your Mac, 5432),
+# Redis 6379. Change them with HOTEL_DB_PORT / HOTEL_REDIS_PORT.
+# The matching .env lines are in .env.example (DB_PORT=5433, DB_DATABASE=hotel, CACHE_STORE=redis).
 services:
   db:
     image: postgres:18
@@ -11,6 +13,12 @@ services:
       - "${HOTEL_DB_PORT:-5433}:5432"
     volumes:
       - hotel-data:/var/lib/postgresql   # the data survives a restart
+
+  cache:
+    image: redis:8
+    ports:
+      - "${HOTEL_REDIS_PORT:-6379}:6379"
+    # No volume on purpose: the cache only holds copies. PostgreSQL is the source of truth (ADR-002).
 
 volumes:
   hotel-data:

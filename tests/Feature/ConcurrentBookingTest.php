@@ -67,16 +67,23 @@ final class ConcurrentBookingTest extends TestCase
         $this->assertGreaterThan(0, $doubles, 'The race should double-book at least once in ' . self::PAIRS . ' pairs.');
     }
 
-    /** With the constraint, even the version 1 code cannot leave two bookings: the database stops the second. */
+    /**
+     * With the constraint, even the version 1 code cannot leave two bookings: the database stops the second.
+     * ADR-003: the second guest gets a clean answer, Unavailable (23P01) or TooMuchContention (40P01, try again),
+     * never a database error.
+     */
     public function test_the_constraint_alone_stops_the_unprotected_code(): void
     {
         foreach ($this->race(ConcurrencyStrategy::Unprotected) as $pair) {
-            $this->assertSame(1, $pair['confirmed'], "pair {$pair['pair']}: " . implode(' | ', $pair['answers']));
-            // the database stopped the second guest: either it refused the row (23P01) or aborted it as a deadlock victim (40P01)
-            $this->assertNotEmpty(
-                array_intersect(['RefusedByDatabase', 'DeadlockVictim'], $pair['answers']),
-                "pair {$pair['pair']}: " . implode(' | ', $pair['answers']),
+            $shown = "pair {$pair['pair']}: " . implode(' | ', $pair['answers']);
+            $this->assertSame(1, $pair['confirmed'], $shown);
+            $this->assertSame(1, $pair['accepted'], $shown);
+
+            $unclean = array_filter(
+                $pair['answers'],
+                static fn (string $a): bool => ! str_starts_with($a, 'Accepted') && ! in_array($a, ['Unavailable', 'TooMuchContention'], true),
             );
+            $this->assertSame([], array_values($unclean), $shown);
         }
     }
 

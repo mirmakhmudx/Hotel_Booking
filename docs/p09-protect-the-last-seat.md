@@ -39,7 +39,7 @@ Both read the same "remaining capacity" (free) before either wrote. A check that
 **Found while testing (real evidence, not in the pre-check):** with the constraint on and two truly simultaneous inserts, PostgreSQL can report `deadlock detected` (SQLSTATE 40P01) instead of the clean `23P01` refusal; it rolls one request back, and that test run was several seconds slower (consistent with PostgreSQL's default `deadlock_timeout` of 1 s, not measured separately). The database still prevented the double booking (`confirmed = 1`), but a request that gets 40P01 must be repeated, not shown as an error. `atomicInsert` therefore retries on 40P01 (max 3), and the race helper reports it as `DeadlockVictim`. `lock` and `optimistic` take the room's row first, so their inserts are serialized and should not meet on the constraint at the same instant (reasoned, and no deadlock was seen in their runs, but not proven).
 
 Default strategy: `lock` (`HOTEL_CONCURRENCY=unprotected|atomic|optimistic|lock` in `.env`).
-Known gap: `TooMuchContention` is not mapped to HTTP yet (it would be a 500; a 503 + `Retry-After` is the natural next step, with an `openapi.yaml` entry).
+Fixed after P09: `TooMuchContention` (and a lock timeout or deadlock) answers `503 Busy` with `Retry-After: 1`, and every strategy maps the constraint's refusal (23P01) to `Unavailable` (docs/openapi.yaml 1.2.0, tests/Feature/RefusedSaveTest.php).
 Design trade-off: `rooms.version` is a column on a Rooms table used by Reservations code. A separate table owned by Reservations would be cleaner.
 
 ## 3. How to run it

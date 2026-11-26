@@ -11,13 +11,13 @@ use App\Hotel\Reservations\BookingResult;
 use App\Hotel\Reservations\BookingService;
 use App\Hotel\Reservations\DateRange;
 use App\Hotel\Reservations\Guest;
+use App\Hotel\Reservations\TooMuchContention;
 use App\Hotel\Rooms\Room;
 use App\Hotel\Rooms\RoomCatalog;
 use App\Http\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-
 
 final class HotelApiController extends Controller
 {
@@ -28,6 +28,8 @@ final class HotelApiController extends Controller
     private const DATE_DETAIL = 'checkIn and checkOut must be dates such as 2026-11-12.';
 
     private const STAY_DETAIL = 'checkOut must be after checkIn.';
+
+    private const BUSY_DETAIL = 'Too many bookings for this room at the same moment. Nothing was saved; try again.';
 
     public function __construct(
         private readonly BookingService $booking,
@@ -128,7 +130,13 @@ final class HotelApiController extends Controller
             ['name' => $body['guestName']],
         );
 
-        $result = $this->booking->reserve($guest, $room, new DateRange($checkIn, $checkOut));
+        try {
+            $result = $this->booking->reserve($guest, $room, new DateRange($checkIn, $checkOut));
+        } catch (TooMuchContention) {
+            // P09: the room was too busy to decide (lock_timeout, deadlock, or every optimistic attempt lost).
+            // Nothing was saved, so the guest may simply try again.
+            return Problem::response(503, 'Busy', self::BUSY_DETAIL)->header('Retry-After', '1');
+        }
 
         if ($result->isAccepted()) {
             $this->cache->invalidate(); // after the booking is saved in PostgreSQL

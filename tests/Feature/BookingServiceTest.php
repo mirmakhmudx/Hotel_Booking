@@ -7,7 +7,6 @@ namespace Tests\Feature;
 use App\Hotel\Reservations\BookingService;
 use App\Hotel\Reservations\ConcurrencyStrategy;
 use App\Hotel\Reservations\Internal\NoDoubleBookingConstraint;
-use Illuminate\Database\QueryException;
 use App\Hotel\Reservations\DateRange;
 use App\Hotel\Reservations\ReservationStatus;
 use App\Hotel\Notifications\Internal\EmailNotificationSender;
@@ -169,15 +168,18 @@ final class BookingServiceTest extends TestCase
         }
     }
 
-    /** The last line of defence: even the unprotected code cannot double-book while the constraint exists. */
+    /**
+     * The last line of defence: even the unprotected code cannot double-book while the constraint exists.
+     * ADR-003: the refusal (23P01) reaches the guest as Unavailable, not as a database error.
+     */
     public function test_the_database_constraint_refuses_the_second_confirmed_booking(): void
     {
         $this->assertTrue(NoDoubleBookingConstraint::exists());
 
-        $this->expectException(QueryException::class);
-        $this->expectExceptionMessage(NoDoubleBookingConstraint::NAME);
+        $answers = $this->runFiberRace(ConcurrencyStrategy::Unprotected);
 
-        $this->runFiberRace(ConcurrencyStrategy::Unprotected);
+        $this->assertSame(['Maya' => 'Accepted R101', 'Omar' => 'Unavailable'], $answers);
+        $this->assertSame(1, $this->store->countConfirmed($this->r7, $this->nov(12, 14)));
     }
 
     public function test_the_constraint_allows_the_check_out_day_and_cancelled_bookings(): void
@@ -189,7 +191,8 @@ final class BookingServiceTest extends TestCase
         $this->assertSame('Accepted R103', (string) $this->service->reserve($this->omar, $this->r7, $this->nov(12, 14)));
     }
 
-    private function runFiberRace(ConcurrencyStrategy $strategy): void
+    /** @return array{Maya?: string, Omar?: string} the two answers */
+    private function runFiberRace(ConcurrencyStrategy $strategy): array
     {
         $service = $this->app->makeWith(BookingService::class, [
             'notifications' => $this->email,
@@ -198,10 +201,17 @@ final class BookingServiceTest extends TestCase
         ]);
         $stay = $this->nov(12, 14);
 
+        $answers = [];
         $scheduler = new FiberScheduler();
-        $scheduler->spawn(0, fn () => $service->reserve($this->maya, $this->r7, $stay));
-        $scheduler->spawn(10, fn () => $service->reserve($this->omar, $this->r7, $stay));
+        $scheduler->spawn(0, function () use (&$answers, $service, $stay): void {
+            $answers['Maya'] = (string) $service->reserve($this->maya, $this->r7, $stay);
+        });
+        $scheduler->spawn(10, function () use (&$answers, $service, $stay): void {
+            $answers['Omar'] = (string) $service->reserve($this->omar, $this->r7, $stay);
+        });
         $scheduler->run();
+
+        return $answers;
     }
 
     private function nov(int $checkIn, int $checkOut): DateRange

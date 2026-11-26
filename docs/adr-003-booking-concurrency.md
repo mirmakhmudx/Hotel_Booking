@@ -111,9 +111,11 @@ with the room list. The cost is the same: the second booking for a room waits.
 - The constraint only covers a rule that lives inside the `reservations` table.
   A rule that spans tables needs the lock, the version check or Serializable.
 - Known gaps, to fix next:
-  - Only the `atomic` strategy turns a 23P01 refusal into `Unavailable`. In the
-    `lock` and `optimistic` paths a refusal, a `TooMuchContention` or a
-    `lock_timeout` would reach the guest as a 500.
+  - (Fixed after P09) Every strategy now turns a 23P01 refusal into
+    `Unavailable` (409). A `lock_timeout` (55P03), a deadlock (40P01) or an
+    optimistic `TooMuchContention` answers `503 Busy` with `Retry-After: 1`;
+    nothing was saved, so the guest may simply try again
+    (tests/Feature/RefusedSaveTest.php).
   - (Fixed after P09) `hotel:demo` now runs on the list store, and
     `hotel:race` no longer has `--without-constraint`: no app command lifts
     the rule any more. Only the tests drop it, in the test database.

@@ -63,14 +63,39 @@ final class EloquentReservationStore implements ReservationStore
             ->count();
     }
 
+    /**
+     * Every strategy ends here, so every strategy answers the same way when the database has the last word:
+     * - 23P01, the exclusion constraint refused the row: the night is taken, so "not saved" (false -> Unavailable).
+     * - 55P03 (lock_timeout) or 40P01 (deadlock): nothing was saved, the room is busy right now -> TooMuchContention.
+     * A transaction around the failed statement has already been rolled back by DB::transaction().
+     */
     public function placeIfFree(Reservation $reservation, ConcurrencyStrategy $strategy, Pause $pause): bool
     {
-        return match ($strategy) {
-            ConcurrencyStrategy::Unprotected => $this->unprotected($reservation, $pause),
-            ConcurrencyStrategy::AtomicInsert => $this->atomicInsert($reservation, $pause),
-            ConcurrencyStrategy::Optimistic => $this->optimistic($reservation, $pause),
-            ConcurrencyStrategy::RowLock => $this->rowLock($reservation, $pause),
-        };
+        try {
+            return match ($strategy) {
+                ConcurrencyStrategy::Unprotected => $this->unprotected($reservation, $pause),
+                ConcurrencyStrategy::AtomicInsert => $this->atomicInsert($reservation, $pause),
+                ConcurrencyStrategy::Optimistic => $this->optimistic($reservation, $pause),
+                ConcurrencyStrategy::RowLock => $this->rowLock($reservation, $pause),
+            };
+        } catch (QueryException $failure) {
+            if ($this->isExclusionViolation($failure)) {
+                $reservation->exists = false;
+                $reservation->setAttribute('id', null);
+
+                return false;
+            }
+
+            if ($this->isLockTimeout($failure) || $this->isDeadlock($failure)) {
+                throw new TooMuchContention(
+                    'Room ' . $reservation->room_id . ' is busy with another booking right now; nothing was saved.',
+                    0,
+                    $failure,
+                );
+            }
+
+            throw $failure;
+        }
     }
 
     /** Version 1, kept to show the bug: check ... gap ... save. */
@@ -228,6 +253,12 @@ final class EloquentReservationStore implements ReservationStore
     {
         return (string) $failure->getCode() === NoDoubleBookingConstraint::SQLSTATE
             || str_contains($failure->getMessage(), NoDoubleBookingConstraint::NAME);
+    }
+
+    /** SQLSTATE 55P03: the lock was not granted within lock_timeout (5 s in rowLock). */
+    private function isLockTimeout(QueryException $failure): bool
+    {
+        return (string) $failure->getCode() === '55P03';
     }
 
     /** SQLSTATE 40P01: PostgreSQL picked this statement as the deadlock victim and rolled it back. */

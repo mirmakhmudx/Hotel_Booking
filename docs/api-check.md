@@ -8,8 +8,8 @@ php artisan serve --port=5080
 ```
 
 Run each request from the project folder (on a Mac, `curl`). It prints the body, then the status code.
-Write ✓ in the last column when your answer is exactly the expected one. The ✓ marks are yours to fill in
-after you have run the requests; they are empty on purpose.
+Write ✓ in the last column when your answer is exactly the expected one. Or run `bash tools/api-check.sh`:
+it runs all ten requests (with the restart), compares them exactly and writes the marks itself.
 
 | # | Request | Expected | ✓ |
 |---|---|---|---|
@@ -34,7 +34,8 @@ Extra check from P07: `.../rooms/availability?checkIn=2026-11-12&checkOut=2026-1
 | 9 | Stop the app (Ctrl+C in its terminal) and start it again: `php artisan serve --port=5080` | the app listens again | |
 | 10 | Search 12-14 Nov (request 1) | only R8 is free, `200` | |
 
-Then look inside the database (use the user and database name from your `.env`; here `postgres` and `hotel_booking`):
+Then look inside the database (with Docker: `docker compose exec db psql -U hotel -d hotel -c "..."`; with a local
+PostgreSQL use the user and database name from your `.env`, for example `postgres` and `hotel_booking`):
 
 ```text
 psql -U postgres -d hotel_booking -c "SELECT id, guest_id, room_id, check_in, check_out, status FROM reservations ORDER BY id;"

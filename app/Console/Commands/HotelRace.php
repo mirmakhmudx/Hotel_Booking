@@ -70,12 +70,12 @@ final class HotelRace extends Command
 
         $double = count(array_filter($results, static fn (array $r): bool => $r['confirmed'] > 1));
         $oneWinner = count(array_filter($results, static fn (array $r): bool => $r['confirmed'] === 1 && $r['accepted'] === 1));
-        $refused = count(array_filter($results, static fn (array $r): bool => array_intersect(['RefusedByDatabase', 'DeadlockVictim'], $r['answers']) !== []));
+        $busy = count(array_filter($results, static fn (array $r): bool => in_array('TooMuchContention', $r['answers'], true)));
         $other = $pairs - $double - $oneWinner;
 
         $this->line(sprintf(
-            '%-12s pairs=%d  exactly-one-booked=%d  DOUBLE BOOKINGS=%d  other=%d  (second guest stopped by the database: %d)',
-            $strategy->value, $pairs, $oneWinner, $double, $other, $refused,
+            '%-12s pairs=%d  exactly-one-booked=%d  DOUBLE BOOKINGS=%d  other=%d  (second guest answered Busy, try again: %d)',
+            $strategy->value, $pairs, $oneWinner, $double, $other, $busy,
         ));
 
         foreach ($results as $r) {

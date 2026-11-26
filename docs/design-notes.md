@@ -198,3 +198,11 @@ Decision: docs/adr-003-booking-concurrency.md (the constraint, the row lock in f
 - No app command drops the constraint any more: `hotel:race --without-constraint` was removed,
   and `hotel:race` asks before it deletes reservations (`--force` skips the question).
 - Tests: 2 more (tests/Feature/HotelDemoCommandTest.php).
+
+## Fixes 3-4-5 after P09
+- Every strategy maps the constraint's refusal (23P01) to Unavailable (409). Lock timeout (55P03), deadlock (40P01)
+  and an optimistic TooMuchContention answer 503 Busy with Retry-After: 1 (openapi.yaml 1.2.0). Never a 500.
+- Tests: 4 more (tests/Feature/RefusedSaveTest.php). Two old tests now expect the clean answer instead of a database error.
+- docker-compose.yml: Redis 8 next to PostgreSQL (service cache, P08 Step 2). .env.example matches docker compose
+  (pgsql on 5433, CACHE_STORE=redis, REDIS_CLIENT=predis).
+- tools/api-check.sh runs the ten requests of docs/api-check.md, restart included, and writes the ✓ marks.
