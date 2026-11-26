@@ -4,13 +4,13 @@
 
 | Word | Meaning here | Name in our code |
 |---|---|---|
-| Guest | A person who books a room, with a name and an email | App\Models\Guest (name, email) |
-| Room | A room the hotel sells, such as R7 or R8 | App\Models\Room (number, type) |
+| Guest | A person who books a room, with a name and an email | App\Hotel\Reservations\Guest (name, email) |
+| Room | A room the hotel sells, such as R7 or R8 | App\Hotel\Rooms\Room (number, type) |
 | Room type | The kind of room: Standard or Deluxe | Room.type |
 | Nightly price | What one night in a room costs; Deluxe costs more than Standard | not in code yet |
 | Out of service | A room that is closed for repairs and not offered to guests | not in code yet |
 | Stay | Check-in to check-out, half-open: 12–14 Nov = the nights of the 12th and 13th | DateRange (checkIn, checkOut) |
-| Reservation | Guest + room + stay + status, with an id such as R101 | App\Models\Reservation (code, guest, room, stay, status) |
+| Reservation | Guest + room + stay + status, with an id such as R101 | App\Hotel\Reservations\Reservation (code, guest, room, stay, status) |
 | Confirmed | The room is promised to this guest for these nights | ReservationStatus::Confirmed |
 | Cancelled | The promise is withdrawn; the nights are free again | ReservationStatus::Cancelled |
 | Book | A guest or receptionist asks for a room for some nights | BookingService::reserve($guest, $room, $stay) |
@@ -19,7 +19,7 @@
 | Deposit | 30% of the stay's price, taken when the guest books | not in code yet |
 | Paid | The deposit was received | not in code yet |
 | Declined | The deposit was refused | not in code yet |
-| Confirmation message | The message that tells the guest "R101 is confirmed" | NotificationSender::sendConfirmation($reservation) |
+| Confirmation message | The message that tells the guest "R101 is confirmed" | NotificationSender::sendConfirmation(Confirmation) (App\Hotel\Notifications) |
 | Sent | The message arrived | not in code yet |
 | Failed | The message could not be delivered | not in code yet |
 

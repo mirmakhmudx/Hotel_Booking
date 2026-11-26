@@ -45,11 +45,6 @@ The run took 128.7 s (the dev server boots Laravel on every request, about 125 m
 so the copy expired and was fetched again 3 more times: 4 misses x 2 questions = 8 database queries instead of 2.
 The /stats difference counted 1,010 searches: 10 came from outside the tool.
 
-## Note on the cache run
-The run took 128.7 s (the dev server boots Laravel on every request, about 125 ms), longer than the 30 s TTL,
-so the copy expired and was fetched again 3 more times: 4 misses x 2 questions = 8 database queries instead of 2.
-The /stats difference counted 1,010 searches: 10 came from outside the tool.
-
 ## What the numbers say (and do not say)
 - Database queries: 2,000 without the cache, 8 with it (4 misses x 2 rooms). The cache is not "faster by 2,000 queries" in time here:
   the average went from 124.2 ms to 128.7 ms, and p95 from 145.7 ms to 164.1 ms (slightly worse).
@@ -58,3 +53,7 @@ The /stats difference counted 1,010 searches: 10 came from outside the tool.
 - So the gain of the cache is the load it takes off PostgreSQL (99.6% fewer questions), not the speed of one request on this laptop.
   At the estimated peak with 40 rooms (133 questions a second, docs/capacity.md) that load is what would matter.
 - The cache run took 128.7 s, longer than the 30 s TTL, so the copy expired and was fetched 3 more times (4 misses, 8 queries).
+
+Fixed after P09: a cache hit used to read the rooms table to find each free room's type, so a "hit"
+still asked PostgreSQL one question. The copy now keeps the types ("R7:Standard,R8:Deluxe"), and a hit
+sends no SQL at all (test_a_cache_hit_asks_postgresql_nothing). The measurements above were taken before.

@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Api\AvailabilityCache;
 use App\Hotel\Rooms\Room;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /** P08: the search is answered by the cache, a change makes it fresh, and booking never reads the cache. */
@@ -38,6 +39,32 @@ final class AvailabilityCacheApiTest extends TestCase
         ]);
     }
 
+    /** A hit is answered from the copy alone: not even the rooms table is read. */
+    public function test_a_cache_hit_asks_postgresql_nothing(): void
+    {
+        $miss = $this->getJson(self::SEARCH)->assertOk()->getContent();
+
+        $queries = 0;
+        DB::listen(function () use (&$queries): void {
+            $queries++;
+        });
+
+        $hit = $this->getJson(self::SEARCH)->assertOk()->getContent();
+
+        $this->assertSame($miss, $hit);
+        $this->assertSame(0, $queries, 'a cache hit must not send any SQL');
+    }
+
+    /** A copy written before the room types were kept ("R7,R8") is treated as a miss, not shown without types. */
+    public function test_a_copy_in_the_old_format_is_a_miss(): void
+    {
+        $cache = $this->app->make(AvailabilityCache::class);
+        $cache->set($cache->key('2026-11-12', '2026-11-14'), 'R7,R8');
+
+        $this->getJson(self::SEARCH)->assertOk()->assertJsonPath('rooms.0.type', 'Standard');
+        $this->assertSame('R7:Standard,R8:Deluxe', $cache->get($cache->key('2026-11-12', '2026-11-14')));
+    }
+
     public function test_a_booking_and_a_cancel_make_the_next_search_fresh(): void
     {
         $this->getJson(self::SEARCH)->assertJsonCount(2, 'rooms');
@@ -55,7 +82,7 @@ final class AvailabilityCacheApiTest extends TestCase
 
         // A wrong copy: it says R7 is free, although Maya has it.
         $cache = $this->app->make(AvailabilityCache::class);
-        $cache->set($cache->key('2026-11-12', '2026-11-14'), 'R7,R8');
+        $cache->set($cache->key('2026-11-12', '2026-11-14'), 'R7:Standard,R8:Deluxe');
 
         $this->getJson(self::SEARCH)->assertJsonCount(2, 'rooms'); // the search shows the old copy
         $this->postJson('/reservations', $this->body('Omar', '2026-11-13', '2026-11-15'))

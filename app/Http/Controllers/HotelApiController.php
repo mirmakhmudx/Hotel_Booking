@@ -70,21 +70,19 @@ final class HotelApiController extends Controller
 
         $this->stats->add('searches');
 
-
         $useCache = (bool) config('hotel.cache');
         $key = $this->cache->key($checkIn, $checkOut);
-        $cached = $useCache ? $this->cache->get($key) : null;
+        // A hit answers from the copy alone (number and type of each free room): PostgreSQL is not asked at all.
+        $free = $useCache ? AvailabilityCache::decodeRooms($this->cache->get($key)) : null;
 
-        if ($cached !== null) {
+        if ($free !== null) {
             $this->stats->add('cacheHits');
-            $numbers = $cached === '' ? [] : explode(',', $cached);
-            $free = $this->rooms->all()->filter(fn (Room $room): bool => in_array($room->number, $numbers, true));
         } else {
             $free = $this->booking->findFreeRooms($stay);
 
             if ($useCache) {
                 $this->stats->add('cacheMisses');
-                $this->cache->set($key, $free->pluck('number')->sort(fn (string $a, string $b): int => strcmp($a, $b))->implode(','));
+                $this->cache->set($key, AvailabilityCache::encodeRooms($free));
             }
         }
 

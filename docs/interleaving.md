@@ -31,6 +31,8 @@ there is no transaction around them: every statement commits by itself. The paus
 | 4 | | (pause, 1 s) | unchanged |
 | 5 | `INSERT` R101 (autocommit) | | R101 Confirmed, visible to everyone |
 | 6 | | `INSERT` R102 (autocommit) | R101 and R102 both Confirmed for the same nights |
+| 7 | answers `201 Created` R101 | | unchanged |
+| 8 | | answers `201 Created` R102 | R7 is double-booked for 12-14 Nov: R3 is broken |
 
 Both requests read "no clash" and both were telling the truth when they read it. The gap between
 row 1 and row 5 is the whole bug: the check and the save are two separate steps, and another
@@ -63,31 +65,6 @@ lock strategy in this project locks the **room row** (`rooms`), which always exi
 | `SELECT ... FOR UPDATE` on the room row | Yes | Omar waited 7.0 seconds at his FOR UPDATE for a room he was never going to get. Every booking for a room queues behind the one in front, for as long as that transaction lasts (the app caps it with lock_timeout 5s, and nothing slow such as an email may happen inside). |
 | Optimistic version check (`rooms.version`) | Yes | Nobody waited: every statement took 0.2 to 2.5 ms. Both sessions read version = 0 without a lock. Omar claimed it first (UPDATE ... WHERE version = 0 matched 1 row) and inserted. The UPDATE of Maya matched 0 rows, so she rolled back and did her work a second time: her second read saw version = 1 and 1 overlapping booking, so she was refused. Cheap when clashes are rare, wasteful when common. The version also moves for non-overlapping dates of the same room (a false conflict). The app retries at most 3 times, then TooMuchContention. |
 | Exclusion constraint | Yes | Only covers a rule that fits inside one table. It could not be switched on over dirty data: with two Confirmed rows for R7 on 12-14 Nov already in the table, PostgreSQL refused the ALTER TABLE, and it worked only after one of the two was cancelled. The app must treat the refusal (SQLSTATE 23P01) as Unavailable. At first only the atomic strategy did; after P09 every strategy does (ADR-003). A direct INSERT typed into psql was refused as well, so no code path can bypass it. |
-
-## Step 3 and 4: a lock inside the app
-
-PHP runs one request's code at a time inside one process, so the list store (`InMemoryReservationStore`)
-does not pause between the check and the save in the protected strategies: that is its version of a
-lock. `ConcurrencyStrategyInMemoryTest` checks it, and it is a **simulation** (no database), not proof
-of a real repair.
-
-Two instances (ports 5080 and 5081) against one PostgreSQL, `HOTEL_CONCURRENCY=unprotected`,
-`HOTEL_SLOW_STEP=1`, constraint off. `php tools/race-http.php http://localhost:5081`:
-
-```text
-Two bookings for R7, 2026-11-12 to 2026-11-14, sent at the same moment.
-Maya -> http://localhost:5080   Omar -> http://localhost:5081
-
-Maya -> 201 Created   {"id":"R101","status":"Confirmed","notificationFailed":false}
-Omar -> 201 Created   {"id":"R102","status":"Confirmed","notificationFailed":false}
-
-Confirmed reservations for R7 on 12-14 Nov: 2
-DOUBLE BOOKED: the room has two confirmed reservations for the same nights.
-```
-
-Where does a rule have to live if several processes must obey it? In the thing they share: the
-database. An in-memory lock lives in one process only; a second instance has its own and neither
-waits for the other.
 
 ## Step 3 and 4: a lock inside the app
 

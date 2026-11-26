@@ -22,6 +22,8 @@ Prediction: R7 will have 2 Confirmed reservations for 12-14 November.
 What happened: Maya and Omar both got Accepted (R101 and R102), so R7 has two Confirmed reservations for the same nights and requirement R3 is broken. The problem appears between the two calls in Reserve: HasOverlap() (check) and Save() (act). Both requests checked before either one saved, so both saw an empty room. P09 fixes it in the database.
 
 ## Laravel mapping
+Paths as of P03. Since P06 these classes live in the four modules under app/Hotel/ (see "Modules" under P06).
+
 | Diagram class | Laravel file |
 |---|---|
 | DateRange | app/Hotel/Domain/DateRange.php (value object) |
@@ -48,6 +50,8 @@ Must stay the same:
 - A demo pause sits inside Reserve() on purpose, for the race. It goes in P09.
 
 ## Laravel mapping (after P04)
+Paths as of P04. Since P06 these classes live in the four modules under app/Hotel/ (see "Modules" under P06).
+
 | Diagram class | Laravel file |
 |---|---|
 | BookingService | app/Hotel/Booking/BookingService.php |
@@ -89,6 +93,8 @@ FiberScheduler) only serves the race demo and stays outside the modules until P0
 1. Reservations uses only the public contracts of other modules: BookingService may use the Notifications contract, never the email sender.
 2. Rooms does not depend on any other module.
 3. Payments and Notifications do not depend on Reservations: the arrows point one way.
+4. Outside the modules, only the wiring (app/Providers) and the console tools (app/Console) may name Internal
+   code; app/Http, app/Api, routes and tools use public contracts (tests/Unit/HttpBorderTest.php, added after P09).
 
 ## Broken on purpose
 
@@ -171,6 +177,10 @@ Booking never reads the cache. Only the free-room search does; PostgreSQL decide
 - Stale result seen with the four requests and fixed by the version number.
 - Race: still "Double booking!" (P09 fixes it).
 
+## After (P08, measured)
+- Without the cache: 1,000 searches = 2,000 database queries, 124.2 ms average, 145.7 ms p95.
+- With the cache: 8 database queries, 128.7 ms average, 164.1 ms p95. Fewer queries, not a faster request on this laptop.
+
 # P09 design notes
 
 See docs/p09-protect-the-last-seat.md for the trace, the comparison of the three repairs and the evidence.
@@ -181,12 +191,8 @@ Decision: docs/adr-003-booking-concurrency.md (the constraint, the row lock in f
 - The database has the last word: exclusion constraint reservations_no_double_booking.
 - Real races: php artisan hotel:race; tests/Feature/ConcurrentBookingTest.php (two processes per pair).
 
-## After (P08, measured)
-- Without the cache: 1,000 searches = 2,000 database queries, 124.2 ms average, 145.7 ms p95.
-- With the cache: 8 database queries, 128.7 ms average, 164.1 ms p95. Fewer queries, not a faster request on this laptop.
-
 ## After (P09)
-- Tests: 52 green (195 assertions).
+- Tests: 55 green (203 assertions).
 - hotel:race, 100 pairs of real processes: unprotected 100 double bookings, atomic insert 93 (without the constraint),
   optimistic 0, row lock 0; with the constraint on: 0 for all four (docs/p09-protect-the-last-seat.md, section 4b).
 
@@ -206,3 +212,12 @@ Decision: docs/adr-003-booking-concurrency.md (the constraint, the row lock in f
 - docker-compose.yml: Redis 8 next to PostgreSQL (service cache, P08 Step 2). .env.example matches docker compose
   (pgsql on 5433, CACHE_STORE=redis, REDIS_CLIENT=predis).
 - tools/api-check.sh runs the ten requests of docs/api-check.md, restart included, and writes the ✓ marks.
+
+## Fixes 6-12 after P09
+- A cache hit answers from the copy alone ("R7:Standard,R8:Deluxe"): no SQL at all. It used to read the rooms table.
+  A copy in the old format ("R7,R8") is treated as a miss.
+- Border rule 4: only app/Providers and app/Console may name Internal code outside the modules (HttpBorderTest).
+- Two first bookings with the same new email at the same moment: no fix needed, Guest::firstOrCreate falls back to
+  createOrFirst, which catches the unique violation and reads the row the other request created.
+- Docs: doubled sections removed, the interleaving trace has its eight rows, old paths marked, code names updated.
+- Tests: 64 green (after fix-1 ... fix-6-12).
