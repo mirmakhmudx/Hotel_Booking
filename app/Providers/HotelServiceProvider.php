@@ -9,7 +9,14 @@ use App\Api\CountingReservationStore;
 use App\Api\KeyValueStore;
 use App\Api\LaravelKeyValueStore;
 use App\Api\Stats;
+use App\Hotel\Notifications\CountingNotificationSender;
+use App\Hotel\Notifications\Internal\BoundedQueue;
 use App\Hotel\Notifications\Internal\EmailNotificationSender;
+use App\Hotel\Notifications\Internal\InMemoryBoundedQueue;
+use App\Hotel\Notifications\Internal\NoQueueCounts;
+use App\Hotel\Notifications\Internal\NotificationWorker;
+use App\Hotel\Notifications\Internal\QueuedNotificationSender;
+use App\Hotel\Notifications\Internal\RedisBoundedQueue;
 use App\Hotel\Notifications\NotificationSender;
 use App\Hotel\Payments\Internal\SimulatedPaymentService;
 use App\Hotel\Payments\PaymentService;
@@ -22,6 +29,7 @@ use App\Hotel\Support\NullPause;
 use App\Hotel\Support\SleepPause;
 use App\Hotel\Support\Pause;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
+use Illuminate\Contracts\Redis\Factory as RedisFactory;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -30,6 +38,9 @@ use Illuminate\Support\ServiceProvider;
  */
 final class HotelServiceProvider extends ServiceProvider
 {
+    /** The container name of the sender that really delivers (the worker uses it, or the request when HOTEL_QUEUE=none). */
+    public const DELIVERY = 'hotel.notifications.delivery';
+
     public function register(): void
     {
         // P08: every question to the database is counted for GET /stats (the decorator wraps the real store).
@@ -38,7 +49,26 @@ final class HotelServiceProvider extends ServiceProvider
             $app->make(Stats::class),
         ));
         $this->app->bind(RoomCatalog::class, EloquentRoomCatalog::class);
-        $this->app->singleton(NotificationSender::class, EmailNotificationSender::class); // switch to SMS: change this one line
+        // The channel that really delivers a confirmation. Switch to SMS: change this one line.
+        $this->app->singleton(self::DELIVERY, fn (): NotificationSender => new EmailNotificationSender((float) config('hotel.email_seconds', 0)));
+
+        // P10: the booking hands its confirmation to a bounded queue; `php artisan hotel:notifications` sends it.
+        $this->app->singleton(BoundedQueue::class, fn ($app): BoundedQueue => match ((string) config('hotel.queue', 'redis')) {
+            'memory' => new InMemoryBoundedQueue((int) config('hotel.queue_capacity', 10)),
+            default => new RedisBoundedQueue($app->make(RedisFactory::class)->connection(), (int) config('hotel.queue_capacity', 10)),
+        });
+        $this->app->singleton(NotificationSender::class, fn ($app): NotificationSender => config('hotel.queue') === 'none'
+            ? $app->make(self::DELIVERY)                               // inside the request (P09)
+            : new QueuedNotificationSender($app->make(BoundedQueue::class)));
+        $this->app->bind(CountingNotificationSender::class, function ($app): CountingNotificationSender {
+            $sender = $app->make(NotificationSender::class);
+
+            return $sender instanceof CountingNotificationSender ? $sender : new NoQueueCounts();
+        });
+        $this->app->bind(NotificationWorker::class, fn ($app): NotificationWorker => new NotificationWorker(
+            $app->make(BoundedQueue::class),
+            $app->make(self::DELIVERY),
+        ));
         $this->app->bind(PaymentService::class, SimulatedPaymentService::class);
         $this->app->bind(Pause::class, fn (): Pause => (float) config("hotel.slow_step", 0) > 0 ? new SleepPause((float) config("hotel.slow_step")) : new NullPause());
         // P09: HOTEL_CONCURRENCY=unprotected|atomic|optimistic|lock (default lock)

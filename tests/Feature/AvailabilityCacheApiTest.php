@@ -36,6 +36,11 @@ final class AvailabilityCacheApiTest extends TestCase
             'databaseQueries' => 2,
             'cacheHits' => 1,
             'cacheMisses' => 1,
+            // P10: the notification queue's counters sit next to them; no booking here, so all zero.
+            'notificationsAccepted' => 0,
+            'notificationsRejected' => 0,
+            'notificationsCompleted' => 0,
+            'notificationsQueued' => 0,
         ]);
     }
 

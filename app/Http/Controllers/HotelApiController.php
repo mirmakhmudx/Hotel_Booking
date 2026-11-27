@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Api\AvailabilityCache;
 use App\Api\Stats;
+use App\Hotel\Notifications\CountingNotificationSender;
 use App\Hotel\Reservations\BookingOutcome;
 use App\Hotel\Reservations\BookingResult;
 use App\Hotel\Reservations\BookingService;
@@ -36,12 +37,14 @@ final class HotelApiController extends Controller
         private readonly RoomCatalog $rooms,
         private readonly Stats $stats,
         private readonly AvailabilityCache $cache,
+        private readonly CountingNotificationSender $notifications,
     ) {
     }
 
+    /** P08: the four search counters. P10: and the notification queue's four counters next to them. */
     public function stats(): JsonResponse
     {
-        return response()->json($this->stats->asArray());
+        return response()->json($this->stats->asArray() + $this->notifications->counts()->asArray());
     }
 
     public function availability(Request $request): JsonResponse

@@ -227,3 +227,28 @@ Decision: docs/adr-003-booking-concurrency.md (the constraint, the row lock in f
 - Removed the Laravel example tests and the welcome page; GET / answers a JSON pointer to /openapi.yaml.
 - .env.testing.example has no APP_KEY any more: `php artisan key:generate --env=testing` makes one.
 - Tests: 62 green (the 64 after fix-6-12, minus the two Laravel example tests).
+
+# P10 design notes
+
+## The PHP shape of the queue
+- The sheet's queue lives in the app's memory with a worker thread. `php artisan serve` runs every request in a new
+  process, so a PHP array would be gone when the request ends. The queue is a Redis list (one Lua script checks the
+  bound, pushes and counts); the worker is its own process: `php artisan hotel:notifications`.
+- Ctrl+C on the worker drains the queue (at most 30 s); `--no-drain` stops at once and leaves the rest in Redis.
+- BookingService did not change: QueuedNotificationSender keeps the NotificationSender promise (P04).
+
+## Six shapes
+- Rejected · Actor per room: there is no per-room state in the email, and it would serialise bookings and move the booking rule out of the database (ADR-003).
+- Rejected · Reactive pipeline: there is only one stage.
+- Rejected · Fork-join: the email is not a part of the booking, and nobody waits for it.
+- Rejected · Structured concurrency: the email must outlive the request that caused it.
+- Rejected · Software transactional memory: there is no shared in-memory state to compose.
+- Kept · Bounded queue and one worker: one stage, nobody waits for it, and it needs a limit.
+- What it still cannot do: survive Redis losing its memory; the reservation is durable and the job is not (P17: outbox).
+
+## After
+- Tests: 68 green (62 + 5 queue tests + 1 API test with a one-second sender).
+- `bash tools/queue-trace.sh` writes docs/queue-trace.md: about 31 s for 30 bookings with the email inside the
+  request, about 1 s with the queue; with capacity 10 some confirmations are refused and counted, and after the
+  worker catches up accepted = completed.
+- Decision: docs/adr-004-notification-concurrency.md.

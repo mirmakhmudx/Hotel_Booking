@@ -16,9 +16,11 @@ services:
 
   cache:
     image: redis:8
+    # Memory only: no snapshot, no append-only file. The search cache holds copies (ADR-002), and the
+    # P10 notification queue is in memory on purpose: a Redis restart loses it (ADR-004, P17 fixes that).
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
       - "${HOTEL_REDIS_PORT:-6379}:6379"
-    # No volume on purpose: the cache only holds copies. PostgreSQL is the source of truth (ADR-002).
 
 volumes:
   hotel-data:

@@ -15,6 +15,7 @@ practice's requirements are mapped onto Laravel (see `docs/design-notes.md`, "La
 | P07 | HTTP API on port 5080, PostgreSQL, OpenAPI contract | `docs/openapi.yaml`, `docs/api-check.md`, `docs/capacity.md` |
 | P08 | GET /stats, cache-aside search in Redis, invalidation | `docs/cache-experiment.md`, `docs/adr-002-cache-availability.md` |
 | P09 | The double-booking race reproduced and repaired in the database | `docs/interleaving.md`, `docs/adr-003-booking-concurrency.md` |
+| P10 | Confirmation emails out of the request: bounded queue in Redis, a worker, four counters | `docs/queue-trace.md`, `docs/adr-004-notification-concurrency.md` |
 
 ## Start it
 
@@ -27,6 +28,7 @@ php artisan key:generate
 docker compose up -d              # PostgreSQL 18 on port 5433, Redis 8 on port 6379
 php artisan migrate --seed        # tables, rooms R7 and R8, and the no-double-booking constraint
 php artisan serve --port=5080     # the API on http://localhost:5080
+php artisan hotel:notifications   # in a second terminal: the worker that sends the confirmation emails
 ```
 
 Without Docker: in `.env` set `DB_PORT=5432` and your own `DB_USERNAME`, `DB_PASSWORD` and
@@ -39,7 +41,7 @@ Without Docker: in `.env` set `DB_PORT=5432` and your own `DB_USERNAME`, `DB_PAS
 | `GET /rooms/availability?checkIn=2026-11-12&checkOut=2026-11-14[&limit=20&after=R7]` | 200 free rooms, page by page |
 | `POST /reservations` with `{guestName, guestEmail, room, checkIn, checkOut}` | 201 `{id, status, notificationFailed}`, 409 Unavailable, 400, 503 Busy |
 | `DELETE /reservations/R101` | 204, or 404 NotFound |
-| `GET /stats` | searches, database queries, cache hits and misses |
+| `GET /stats` | searches, database queries, cache hits and misses; notifications accepted, rejected, completed, queued |
 | `GET /openapi.yaml` | the contract |
 
 Errors are problem details (`application/problem+json`): `title`, `status`, `detail`. Example
@@ -58,6 +60,8 @@ php artisan hotel:race --pairs=100   # 100 real races against PostgreSQL (delete
 php tools/race-http.php [http://localhost:5081]   # two HTTP bookings at the same moment
 php tools/measure.php            # 1,000 searches: average, p95 and what /stats counted
 php artisan hotel:show R101      # one reservation (R5)
+php tools/burst.php              # 30 bookings at once, then GET /stats (P10)
+bash tools/queue-trace.sh        # every P10 experiment; writes docs/queue-trace.md (empties the database)
 ```
 
 The test database (`hotel_booking_test`) is emptied by the tests: never point it at real data.
@@ -69,6 +73,9 @@ The test database (`hotel_booking_test`) is emptied by the tests: never point it
 | `HOTEL_CACHE` | `true` | `false` switches the search cache off (P08 measurement) |
 | `HOTEL_CONCURRENCY` | `lock` | `unprotected`, `atomic`, `optimistic` or `lock` (P09) |
 | `HOTEL_SLOW_STEP` | `0` | seconds between the check and the save; `1` makes the race happen every time |
+| `HOTEL_EMAIL_SECONDS` | `0` | seconds the simulated email takes; `1` is like a real mail server (P10) |
+| `HOTEL_QUEUE` | `redis` | `redis`: bounded queue, sent by `php artisan hotel:notifications`; `none`: inside the request |
+| `HOTEL_QUEUE_CAPACITY` | `10` | confirmations that may wait; one that does not fit is refused and counted |
 
 Whatever the strategy, the database constraint `reservations_no_double_booking` keeps the rule
 (ADR-003); a refused booking answers 409 Unavailable, a room too busy to decide answers 503 Busy.
@@ -79,8 +86,8 @@ Whatever the strategy, the database constraint `reservations_no_double_booking` 
 app/Hotel/{Rooms,Reservations,Payments,Notifications}/   the four modules; Internal/ is private
 app/Providers/HotelServiceProvider.php                    the wiring: picks the Internal classes
 app/Http/, app/Api/, routes/api.php                       the HTTP API, the cache and /stats
-app/Console/                                              demo, race and show commands
+app/Console/                                              demo, race, show and the notification worker
 database/migrations/                                      tables and the exclusion constraint
 docs/                                                     requirements, design notes, ADRs, diagrams
-tools/                                                    measure, race-http, api-check
+tools/                                                    measure, race-http, api-check, burst, queue-trace
 ```
