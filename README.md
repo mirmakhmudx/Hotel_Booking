@@ -27,7 +27,7 @@ cp .env.example .env              # matches docker-compose.yml
 php artisan key:generate
 docker compose up -d              # PostgreSQL 18 on port 5433, Redis 8 on port 6379
 php artisan migrate --seed        # tables, rooms R7 and R8, and the no-double-booking constraint
-php artisan serve --port=5080     # the API on http://localhost:5080
+php artisan serve --port=5080     # the API on http://localhost:5080, Swagger UI on http://localhost:5080/docs
 php artisan hotel:notifications   # in a second terminal: the worker that sends the confirmation emails
 ```
 
@@ -43,11 +43,15 @@ Without Docker: in `.env` set `DB_PORT=5432` and your own `DB_USERNAME`, `DB_PAS
 | `DELETE /reservations/R101` | 204, or 404 NotFound |
 | `GET /stats` | searches, database queries, cache hits and misses; notifications accepted, rejected, completed, queued |
 | `GET /openapi.yaml` | the contract |
+| `GET /docs` | Swagger UI: read the contract and try every request in the browser |
 
 Errors are problem details (`application/problem+json`): `title`, `status`, `detail`. Example
 bodies are in `docs/requests/`.
 
 ## Check it
+
+By hand, step by step with the expected answers: `docs/manual-test-plan.md`.
+
 
 ```bash
 cp .env.testing.example .env.testing && php artisan key:generate --env=testing   # once

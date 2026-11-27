@@ -83,8 +83,10 @@ one sitting. It is the natural next step (see "When to revisit").
 - **The queue is in Redis memory, and Redis starts without saving to disk.** If Redis restarts or
   crashes, every queued confirmation is gone and nothing records how many there were. `kill -9` of
   the worker loses the one job it was sending; that one does show, as accepted above completed + queued.
-- If Redis cannot be reached at all, the offer throws and R6 applies: the booking is saved and
-  Accepted, with `notificationFailed: true`.
+- If Redis cannot be reached at all, a booking answers 500 and nothing is saved: the P08 counters
+  (GET /stats) live in Redis too and fail before the save. The data stays consistent, but the app
+  depends on Redis being up. R6 (booking Accepted, `notificationFailed: true`) covers only the queue
+  failing on its own.
 - The counters are the monitoring. A rejected count above zero in normal running means the bound,
   the worker count or the sender is wrong.
 - The booking and the confirmation now succeed and fail independently: that is what makes the first
