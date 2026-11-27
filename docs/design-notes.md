@@ -221,3 +221,9 @@ Decision: docs/adr-003-booking-concurrency.md (the constraint, the row lock in f
   createOrFirst, which catches the unique violation and reads the row the other request created.
 - Docs: doubled sections removed, the interleaving trace has its eight rows, old paths marked, code names updated.
 - Tests: 64 green (after fix-1 ... fix-6-12).
+
+## Fixes 13-17 after P09
+- README.md: the project's own (practices, start, API, checks), instead of the Laravel default.
+- Removed the Laravel example tests and the welcome page; GET / answers a JSON pointer to /openapi.yaml.
+- .env.testing.example has no APP_KEY any more: `php artisan key:generate --env=testing` makes one.
+- Tests: 62 green (the 64 after fix-6-12, minus the two Laravel example tests).
