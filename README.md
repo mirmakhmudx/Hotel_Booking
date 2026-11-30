@@ -1,6 +1,6 @@
 # Hotel booking
 
-The course project of the software design practices P03–P10: a small hotel takes bookings on its
+The course project of the software design practices P03–P11: a small hotel takes bookings on its
 website and at the reception desk, and one room never has two guests on the same night.
 
 Built with PHP 8.3 and Laravel 13 instead of the six languages of the activity sheets; every
@@ -16,6 +16,7 @@ practice's requirements are mapped onto Laravel (see `docs/design-notes.md`, "La
 | P08 | GET /stats, cache-aside search in Redis, invalidation | `docs/cache-experiment.md`, `docs/adr-002-cache-availability.md` |
 | P09 | The double-booking race reproduced and repaired in the database | `docs/interleaving.md`, `docs/adr-003-booking-concurrency.md` |
 | P10 | Confirmation emails out of the request: bounded queue in Redis, a worker, four counters | `docs/queue-trace.md`, `docs/adr-004-notification-concurrency.md` |
+| P11 | Safe retries: Idempotency-Key claimed in the booking's transaction, 422 for a reused key, retry helper with backoff and jitter | `docs/adr-005-idempotent-booking.md`, `tests/Feature/IdempotentBookingTest.php` |
 
 ## Start it
 
@@ -65,6 +66,7 @@ php tools/race-http.php [http://localhost:5081]   # two HTTP bookings at the sam
 php tools/measure.php            # 1,000 searches: average, p95 and what /stats counted
 php artisan hotel:show R101      # one reservation (R5)
 php tools/burst.php              # 30 bookings at once, then GET /stats (P10)
+php artisan hotel:forget-keys    # delete idempotency keys older than 24 hours (P11; also scheduled daily)
 bash tools/queue-trace.sh        # every P10 experiment; writes docs/queue-trace.md (empties the database)
 ```
 

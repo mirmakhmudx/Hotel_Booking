@@ -252,3 +252,42 @@ Decision: docs/adr-003-booking-concurrency.md (the constraint, the row lock in f
   request, about 1 s with the queue; with capacity 10 some confirmations are refused and counted, and after the
   worker catches up accepted = completed.
 - Decision: docs/adr-004-notification-concurrency.md.
+
+# P11 design notes
+
+## Step 1 · The bug, made real
+- `test_the_same_key_twice_makes_one_booking_and_returns_the_same_id` sends Maya's booking with
+  `Idempotency-Key: k-7f3a`, ignores the reply, and sends it again. It asserts two equal 201s and one reservation.
+- On the P10 code the second request gets **409 Unavailable** - for Maya's own room
+  ("Expected response status code [201] but received 409"). Counting rows would have passed: P09's rule already
+  guarantees one booking. What was wrong is the answer.
+
+## Steps 2-5 · The Laravel shape
+- Step 2: the table is a migration (`2026_11_30_000005_create_idempotency_keys_table.php`), not `db/init.sql`:
+  `key text PRIMARY KEY, request_hash text NOT NULL, reservation_id text, created_at timestamptz DEFAULT now()`.
+  `reservation_id` holds the code the client was given (R101).
+- Step 3: `HotelApiController::inOneTransaction()` is the unit of work for a keyed booking: `DB::beginTransaction()`,
+  claim the key, book exactly as P10, write R101 next to the key, then COMMIT on a 2xx and ROLLBACK on anything else.
+  Eloquent and `DB::` share one connection, so the key and the booking are in the same transaction.
+- The booking strategy now runs in a SAVEPOINT when a transaction is open (Laravel turns a nested
+  `DB::transaction()` into one), so a refused INSERT (23P01) does not abort the transaction that holds the key.
+- Step 4: in `PostgresIdempotencyStore::claim()` the duplicate-key error **23505** is the signal "seen before":
+  roll back to the savepoint, read `request_hash` and `reservation_id`, and answer 201 with that reservation.
+  Only 23505 is caught; anything else is a real fault.
+- Step 5: a different hash under the same key answers **422 IdempotencyKeyReused** (openapi.yaml 1.4.0: 1.3.0 was
+  already taken by P10's /stats counters).
+- No header: exactly P10's path, no transaction around it, so `hotel:race`, the demo and every older test are unchanged.
+- The hash is md5 of `guestName|guestEmail|room|checkIn|checkOut` (`RequestHash::of`), nothing that changes between attempts.
+
+## Step 6 · Retry without a storm
+- `App\Api\Retry::withBackoff()`: ceiling 100 ms doubling to 3200 ms, full jitter (random 0..ceiling), and a deadline
+  measured on a monotonic clock started before the first attempt. Test: an operation that always fails stops after
+  4 attempts and 700 ms of waiting with a 1000 ms deadline, and after 3 attempts when each attempt takes 300 ms.
+- Retry only what may succeed next time (timeout, connection failure, 503). Never 400 or 422.
+
+## After
+- Tests: 77 green (69 + 5 API tests, among them two real PHP processes sending the same key at the same moment
+  with `HOTEL_SLOW_STEP=0.3`: one booking, two identical 201s + 2 retry tests + 1 key store test).
+- Over real HTTP: the same key twice → 201 R101 twice, one row; the same key for R8 → 422; no key → P10's 409.
+- Keys live 24 hours: `php artisan hotel:forget-keys`, scheduled daily in `routes/console.php`.
+- Decision: docs/adr-005-idempotent-booking.md.

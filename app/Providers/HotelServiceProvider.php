@@ -21,7 +21,9 @@ use App\Hotel\Notifications\NotificationSender;
 use App\Hotel\Payments\Internal\SimulatedPaymentService;
 use App\Hotel\Payments\PaymentService;
 use App\Hotel\Reservations\ConcurrencyStrategy;
+use App\Hotel\Reservations\IdempotencyStore;
 use App\Hotel\Reservations\Internal\EloquentReservationStore;
+use App\Hotel\Reservations\Internal\PostgresIdempotencyStore;
 use App\Hotel\Reservations\ReservationStore;
 use App\Hotel\Rooms\Internal\EloquentRoomCatalog;
 use App\Hotel\Rooms\RoomCatalog;
@@ -49,6 +51,8 @@ final class HotelServiceProvider extends ServiceProvider
             $app->make(Stats::class),
         ));
         $this->app->bind(RoomCatalog::class, EloquentRoomCatalog::class);
+        // P11: the idempotency keys live in PostgreSQL, on the reservations' connection and transaction.
+        $this->app->bind(IdempotencyStore::class, PostgresIdempotencyStore::class);
         // The channel that really delivers a confirmation. Switch to SMS: change this one line.
         $this->app->singleton(self::DELIVERY, fn (): NotificationSender => new EmailNotificationSender((float) config('hotel.email_seconds', 0)));
 

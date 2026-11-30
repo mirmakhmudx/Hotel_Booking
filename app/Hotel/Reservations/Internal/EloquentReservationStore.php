@@ -12,6 +12,7 @@ use App\Hotel\Reservations\ReservationStore;
 use App\Hotel\Reservations\TooMuchContention;
 use App\Hotel\Rooms\Room;
 use App\Hotel\Support\Pause;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -71,13 +72,26 @@ final class EloquentReservationStore implements ReservationStore
      */
     public function placeIfFree(Reservation $reservation, ConcurrencyStrategy $strategy, Pause $pause): bool
     {
+        $place = fn (): bool => match ($strategy) {
+            ConcurrencyStrategy::Unprotected => $this->unprotected($reservation, $pause),
+            ConcurrencyStrategy::AtomicInsert => $this->atomicInsert($reservation, $pause),
+            ConcurrencyStrategy::Optimistic => $this->optimistic($reservation, $pause),
+            ConcurrencyStrategy::RowLock => $this->rowLock($reservation, $pause),
+        };
+
         try {
-            return match ($strategy) {
-                ConcurrencyStrategy::Unprotected => $this->unprotected($reservation, $pause),
-                ConcurrencyStrategy::AtomicInsert => $this->atomicInsert($reservation, $pause),
-                ConcurrencyStrategy::Optimistic => $this->optimistic($reservation, $pause),
-                ConcurrencyStrategy::RowLock => $this->rowLock($reservation, $pause),
-            };
+            // P11: inside the request's transaction (a booking with an Idempotency-Key) the strategy
+            // runs in a SAVEPOINT - Laravel turns a nested DB::transaction() into one. A refused INSERT
+            // (23P01) then rolls back only itself, and the transaction that holds the claimed key stays
+            // usable, so the key can be released and the answer is a clean 409.
+            return DB::transactionLevel() > 0 ? DB::transaction($place, 1) : $place();
+        } catch (DeadlockException $failure) {
+            // A deadlock inside a savepoint: Laravel reports it as DeadlockException, not QueryException.
+            throw new TooMuchContention(
+                'Room ' . $reservation->room_id . ' is busy with another booking right now; nothing was saved.',
+                0,
+                $failure,
+            );
         } catch (QueryException $failure) {
             if ($this->isExclusionViolation($failure)) {
                 $reservation->exists = false;

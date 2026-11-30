@@ -12,6 +12,8 @@ use App\Hotel\Reservations\BookingResult;
 use App\Hotel\Reservations\BookingService;
 use App\Hotel\Reservations\DateRange;
 use App\Hotel\Reservations\Guest;
+use App\Hotel\Reservations\IdempotencyStore;
+use App\Hotel\Reservations\RequestHash;
 use App\Hotel\Reservations\TooMuchContention;
 use App\Hotel\Rooms\Room;
 use App\Hotel\Rooms\RoomCatalog;
@@ -19,6 +21,8 @@ use App\Http\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+use Throwable;
 
 final class HotelApiController extends Controller
 {
@@ -32,12 +36,15 @@ final class HotelApiController extends Controller
 
     private const BUSY_DETAIL = 'Too many bookings for this room at the same moment. Nothing was saved; try again.';
 
+    private const REUSED_DETAIL = 'This key was used for a different request.';
+
     public function __construct(
         private readonly BookingService $booking,
         private readonly RoomCatalog $rooms,
         private readonly Stats $stats,
         private readonly AvailabilityCache $cache,
         private readonly CountingNotificationSender $notifications,
+        private readonly IdempotencyStore $keys,
     ) {
     }
 
@@ -130,20 +137,94 @@ final class HotelApiController extends Controller
             ['email' => $body['guestEmail']],
             ['name' => $body['guestName']],
         );
+        $stay = new DateRange($checkIn, $checkOut);
 
+        // P11: no Idempotency-Key header means exactly the P10 behaviour. Only a request that carries
+        // one takes the new path. has(), not header(): an empty header is still a key.
+        $answer = $request->headers->has('Idempotency-Key')
+            ? $this->inOneTransaction(fn (): JsonResponse => $this->reserveOnce(
+                (string) $request->headers->get('Idempotency-Key'),
+                RequestHash::of($body['guestName'], $body['guestEmail'], $body['room'], $body['checkIn'], $body['checkOut']),
+                $guest,
+                $room,
+                $stay,
+            ))
+            : $this->reserveNow($guest, $room, $stay);
+
+        if ($answer->getStatusCode() === 201) {
+            $this->cache->invalidate(); // after the booking is committed in PostgreSQL
+        }
+
+        return $answer;
+    }
+
+    /** P10's booking path, unchanged. */
+    private function reserveNow(Guest $guest, Room $room, DateRange $stay): JsonResponse
+    {
         try {
-            $result = $this->booking->reserve($guest, $room, new DateRange($checkIn, $checkOut));
+            return $this->toHttp($this->booking->reserve($guest, $room, $stay));
         } catch (TooMuchContention) {
             // P09: the room was too busy to decide (lock_timeout, deadlock, or every optimistic attempt lost).
             // Nothing was saved, so the guest may simply try again.
             return Problem::response(503, 'Busy', self::BUSY_DETAIL)->header('Retry-After', '1');
         }
+    }
 
-        if ($result->isAccepted()) {
-            $this->cache->invalidate(); // after the booking is saved in PostgreSQL
+    /**
+     * P11 Steps 3-5: claim the key, then book, then write the reservation next to the key - all inside
+     * the transaction inOneTransaction() opened, so the key and the booking become real together.
+     */
+    private function reserveOnce(string $key, string $hash, Guest $guest, Room $room, DateRange $stay): JsonResponse
+    {
+        // 1. Claim the key. The database decides who was first: a second request with the same key
+        //    waits here for the first one's COMMIT, then finds the key taken.
+        $claim = $this->keys->claim($key, $hash);
+
+        if (! $claim->claimed) {
+            // 2. Seen before. The same request again, or the same key on a different one?
+            if ($claim->storedHash !== $hash) {
+                return Problem::response(422, 'IdempotencyKeyReused', self::REUSED_DETAIL);
+            }
+
+            // The work is not repeated; the answer is. Built the same way as the first time, so the body
+            // is the same byte for byte. notificationFailed is false: the booking is long saved.
+            return $this->toHttp(BookingResult::accepted((string) $claim->storedReservationCode));
         }
 
-        return $this->toHttp($result);
+        // 3. A new key: book exactly as P10 does.
+        $answer = $this->reserveNow($guest, $room, $stay);
+
+        if ($answer->getStatusCode() === 201) {
+            $this->keys->complete($key, (string) $answer->getData(true)['id']); // 4. the key now answers for R101
+        } else {
+            $this->keys->release($key); // refused or busy: a later attempt must be free to try again
+        }
+
+        return $answer;
+    }
+
+    /**
+     * The unit of work for a keyed booking: one transaction for the key and the booking. The answer
+     * decides: a 2xx commits, anything else rolls back - so a refused booking leaves no key behind, and a
+     * crash midway leaves neither the key nor the booking.
+     *
+     * @param  callable(): JsonResponse  $work
+     */
+    private function inOneTransaction(callable $work): JsonResponse
+    {
+        DB::beginTransaction();
+
+        try {
+            $answer = $work();
+        } catch (Throwable $failure) {
+            DB::rollBack();
+
+            throw $failure;
+        }
+
+        $answer->isSuccessful() ? DB::commit() : DB::rollBack();
+
+        return $answer;
     }
 
     public function cancel(string $id): JsonResponse|Response

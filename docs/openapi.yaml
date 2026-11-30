@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hotel booking API
-  version: 1.3.0
+  version: 1.4.0
   description: Search free rooms, book a room, cancel a booking. Errors use problem details (RFC 9457).
 servers:
   - url: http://localhost:5080
@@ -32,6 +32,13 @@ paths:
     post:
       operationId: reserve
       summary: Book a free room (R2, R3, R6)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+          example: k-7f3a
+          description: Made by the client once per booking intention and sent unchanged on every attempt. A repeat with the same key and the same body answers the first 201 again and books nothing; without the header the endpoint behaves as before.
       requestBody:
         required: true
         content:
@@ -55,6 +62,12 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: IdempotencyKeyReused when the Idempotency-Key was already used for a different request.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+              example: { title: IdempotencyKeyReused, status: 422, detail: This key was used for a different request. }
         "503":
           description: Busy. Too many bookings for this room at the same moment (lock timeout, deadlock or every optimistic attempt lost). Nothing was saved; try again after Retry-After seconds.
           headers:
@@ -141,7 +154,7 @@ components:
       properties:
         title:
           type: string
-          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, Busy]
+          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, Busy, IdempotencyKeyReused]
           description: The error's name. Clients compare this value; detail is a sentence for people and may change.
         status: { type: integer, example: 409 }
         detail: { type: string }
