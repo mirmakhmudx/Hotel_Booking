@@ -1,6 +1,6 @@
 # Hotel booking
 
-The course project of the software design practices P03–P11: a small hotel takes bookings on its
+The course project of the software design practices P03–P12: a small hotel takes bookings on its
 website and at the reception desk, and one room never has two guests on the same night.
 
 Built with PHP 8.3 and Laravel 13 instead of the six languages of the activity sheets; every
@@ -17,6 +17,7 @@ practice's requirements are mapped onto Laravel (see `docs/design-notes.md`, "La
 | P09 | The double-booking race reproduced and repaired in the database | `docs/interleaving.md`, `docs/adr-003-booking-concurrency.md` |
 | P10 | Confirmation emails out of the request: bounded queue in Redis, a worker, four counters | `docs/queue-trace.md`, `docs/adr-004-notification-concurrency.md` |
 | P11 | Safe retries: Idempotency-Key claimed in the booking's transaction, 422 for a reused key, retry helper with backoff and jitter | `docs/adr-005-idempotent-booking.md`, `tests/Feature/IdempotentBookingTest.php` |
+| P12 | Read replica: GET /reservations/{id}, reads that may be a moment old go to the replica, read-your-writes cookie for 5 s, fallback to the primary | `bin/replica.sh`, `docs/replica-lag.md`, `docs/adr-006-read-replica.md`, `tests/Feature/ReadReplicaTest.php` |
 
 ## Start it
 
@@ -67,6 +68,8 @@ php tools/measure.php            # 1,000 searches: average, p95 and what /stats 
 php artisan hotel:show R101      # one reservation (R5)
 php tools/burst.php              # 30 bookings at once, then GET /stats (P10)
 php artisan hotel:forget-keys    # delete idempotency keys older than 24 hours (P11; also scheduled daily)
+bash bin/replica.sh setup        # P12: a streaming replica of the .env database on port 5434 (no Docker)
+bash bin/replica.sh pause|resume|stop|start|lag|check|sync|async   # P12 experiments
 bash tools/queue-trace.sh        # every P10 experiment; writes docs/queue-trace.md (empties the database)
 ```
 
@@ -82,6 +85,9 @@ The test database (`hotel_booking_test`) is emptied by the tests: never point it
 | `HOTEL_EMAIL_SECONDS` | `0` | seconds the simulated email takes; `1` is like a real mail server (P10) |
 | `HOTEL_QUEUE` | `redis` | `redis`: bounded queue, sent by `php artisan hotel:notifications`; `none`: inside the request |
 | `HOTEL_QUEUE_CAPACITY` | `10` | confirmations that may wait; one that does not fit is refused and counted |
+| `HOTEL_REPLICA_PORT` | `5434` | the read replica's port (P12); a replica that is not running only means reads fall back to the primary |
+| `HOTEL_REPLICA_CONNECTION` | `replica` | `pgsql` reads everything from the primary (the tests: a replica that is never behind) |
+| `HOTEL_READ_YOUR_WRITES_SECONDS` | `5` | how long a guest's own reads stay on the primary after she books or cancels |
 
 Whatever the strategy, the database constraint `reservations_no_double_booking` keeps the rule
 (ADR-003); a refused booking answers 409 Unavailable, a room too busy to decide answers 503 Busy.

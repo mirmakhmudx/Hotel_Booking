@@ -66,6 +66,12 @@ final class BookingService
         ));
     }
 
+    /** P12 · The guest's booking page: one reservation by its code (R101), Confirmed or Cancelled. */
+    public function findReservation(string $reservationCode): ?Reservation
+    {
+        return $this->store->find($reservationCode);
+    }
+
     /** R4 · Cancel: the reservation changes its own status and stays in the store as history. */
     public function cancel(string $reservationCode): bool
     {

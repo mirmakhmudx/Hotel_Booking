@@ -291,3 +291,55 @@ Decision: docs/adr-003-booking-concurrency.md (the constraint, the row lock in f
 - Over real HTTP: the same key twice → 201 R101 twice, one row; the same key for R8 → 422; no key → P10's 409.
 - Keys live 24 hours: `php artisan hotel:forget-keys`, scheduled daily in `routes/console.php`.
 - Decision: docs/adr-005-idempotent-booking.md.
+
+# P12 design notes
+
+## Before
+- One PostgreSQL takes every read and every write. A search that misses Redis, and every booking, compete for it.
+- There is no booking page: the API can book and cancel a reservation, not show one.
+
+## Step 1 · The replica, the Laravel/Mac way
+- No Docker on the laptop: `bash bin/replica.sh setup` copies the `.env` database once with
+  `pg_basebackup -R -X stream -C -S replica` into `~/hotel-replica` and starts it on **port 5434**
+  (5432 is the primary on the Mac, 5433 is the primary in docker-compose.yml). `-C -S replica` creates
+  the replication slot that `db/init.sql` creates in the sheet; our tables come from migrations, so
+  there is no init.sql. `max_slot_wal_keep_size = 1GB` is set with ALTER SYSTEM.
+- docker-compose.yml has the sheet's `replica` service too (host port 5434), with `db/pg_hba.conf`.
+- `bash bin/replica.sh check`: `streaming | async`, `t`, `cannot execute INSERT in a read-only transaction`.
+
+## Step 3 · Read from the replica
+- A second connection `replica` in config/database.php (same database, user and password; `HOTEL_REPLICA_PORT`).
+- `App\Api\Reads\DatabaseReads::run()` runs one read with `DB::usingConnection('replica', ...)`: no transaction,
+  nothing saved. A `QueryException` with SQLSTATE 08xxx / 57P01-57P03 means the replica did not answer: the
+  read is asked again on the primary. Anything else is a bug and is thrown.
+- `GET /reservations/{id}` (`HotelApiController::show`, `BookingService::findReservation`) and the search's
+  cache miss go through it. `Hotel-Read-From: replica|primary` says who answered.
+- Why the refresh said 404 when the booking existed: the booking was committed on the primary, but the
+  replica had not replayed it yet (replay paused), and the replica answers truthfully about the rows it has.
+- Tests: the replica is the primary itself (`HOTEL_REPLICA_CONNECTION=pgsql` in phpunit.xml) unless a test
+  calls `replicaIsBehind()`, which gives the reads an empty in-memory store - a replica whose replay is paused.
+
+## Step 4 · Read your writes
+- `App\Api\Reads\ReadYourWrites`: `remember()` after a 201 and after a 204 sets `hotel-wrote-at`;
+  `choose()` answers Primary while the cookie is younger than `HOTEL_READ_YOUR_WRITES_SECONDS` (5), Replica otherwise.
+  The clock is injected (milliseconds), so a test moves time by hand: 4.9 s → primary, 5.1 s → replica.
+- The routes are in the `api` group, which has no EncryptCookies middleware: the cookie is the plain number.
+- The router is asked only for the two reads, never inside a booking: Laravel's `read`/`write` split with
+  `sticky` was rejected (ADR-006) because it would send the booking's own pre-check to the replica.
+- Over real HTTP on the Mac with replay paused: booking R133 → 201 + cookie; without the cookie 404 from the replica;
+  with it 200 from the primary; six seconds later 404 from the replica again; after resume 200 from the replica.
+- A first try showed the cookie's 5 s in action by accident: copying the next command took longer than 5 s, curl
+  dropped the expired cookie, and Maya read the replica. The window is short on purpose.
+- openapi.yaml 1.5.0 (1.4.0 was taken by P11): `getReservation`, `ReservationDetails`, `Hotel-Read-From`, the Set-Cookie on 201 and 204.
+
+## Step 5 · When a machine stops
+- Stopped replica: reads fall back to the primary, bookings carry on (201 in 0.03 s).
+- `synchronous_commit = remote_apply` and a stopped replica: the booking hangs on `SyncRep`, curl gives up after 10 s,
+  the row appears only when the replica returns. `bash bin/replica.sh async` puts it back. Both in docs/replica-lag.md.
+
+## After
+- Tests: 84 green (77 + 6 in tests/Feature/ReadReplicaTest.php + 1 in tests/Unit/ReadYourWritesTest.php).
+  The sheet's four: A_booking_can_be_read_back, A_guest_sees_her_own_booking_while_the_replica_is_behind,
+  Someone_who_has_not_written_reads_the_replica, Her_reads_go_back_to_the_replica_when_the_window_ends;
+  plus a cancel sets the cookie / a cached search has no Hotel-Read-From, and a stopped replica does not stop the app.
+- Decision: docs/adr-006-read-replica.md.

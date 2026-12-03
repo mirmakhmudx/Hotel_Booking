@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Api\AvailabilityCache;
+use App\Api\Reads\Reads;
+use App\Api\Reads\ReadYourWrites;
 use App\Api\Stats;
 use App\Hotel\Notifications\CountingNotificationSender;
 use App\Hotel\Reservations\BookingOutcome;
@@ -20,7 +22,8 @@ use App\Hotel\Rooms\RoomCatalog;
 use App\Http\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
+use Illuminate\Database\Eloquent\Collection;
+use Symfony\Component\HttpFoundation\Response;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
@@ -45,6 +48,8 @@ final class HotelApiController extends Controller
         private readonly AvailabilityCache $cache,
         private readonly CountingNotificationSender $notifications,
         private readonly IdempotencyStore $keys,
+        private readonly Reads $reads,
+        private readonly ReadYourWrites $ownWrites,
     ) {
     }
 
@@ -84,11 +89,14 @@ final class HotelApiController extends Controller
         $key = $this->cache->key($checkIn, $checkOut);
         // A hit answers from the copy alone (number and type of each free room): PostgreSQL is not asked at all.
         $free = $useCache ? AvailabilityCache::decodeRooms($this->cache->get($key)) : null;
+        $read = null; // P12: which database answered; none when Redis did
 
         if ($free !== null) {
             $this->stats->add('cacheHits');
         } else {
-            $free = $this->booking->findFreeRooms($stay);
+            // P12: a miss reads the replica - or the primary, for a guest who has just written.
+            $read = $this->reads->run($this->ownWrites->choose($request), fn (BookingService $service): Collection => $service->findFreeRooms($stay));
+            $free = $read->result;
 
             if ($useCache) {
                 $this->stats->add('cacheMisses');
@@ -102,12 +110,39 @@ final class HotelApiController extends Controller
             ->values();
         $page = $rest->take((int) $limit)->values();
 
-        return response()->json([
+        $answer = response()->json([
             'checkIn' => $request->query('checkIn'),
             'checkOut' => $request->query('checkOut'),
             'rooms' => $page->map(fn (Room $room): array => ['number' => $room->number, 'type' => $room->type])->all(),
             'next' => $rest->count() > $page->count() ? $page->last()->number : null,
         ]);
+
+        return $read === null ? $answer : $read->label($answer);
+    }
+
+    /**
+     * P12: one reservation - the guest's booking page. It reads the replica, except for a guest who
+     * has just written: she reads the primary, which certainly has her booking.
+     */
+    public function show(Request $request, string $id): Response
+    {
+        $read = $this->reads->run($this->ownWrites->choose($request), function (BookingService $service) use ($id): JsonResponse {
+            $found = $service->findReservation($id);
+
+            if ($found === null) {
+                return Problem::response(404, 'NotFound', 'There is no reservation ' . $id . '.');
+            }
+
+            return response()->json([
+                'id' => $found->code,
+                'room' => $found->room->number,
+                'checkIn' => $found->check_in->toDateString(),
+                'checkOut' => $found->check_out->toDateString(),
+                'status' => $found->status->value,
+            ]);
+        });
+
+        return $read->label($read->result);
     }
 
     public function reserve(Request $request): JsonResponse
@@ -153,6 +188,7 @@ final class HotelApiController extends Controller
 
         if ($answer->getStatusCode() === 201) {
             $this->cache->invalidate(); // after the booking is committed in PostgreSQL
+            $this->ownWrites->remember($answer); // P12: her next reads go to the primary for a while
         }
 
         return $answer;
@@ -227,7 +263,7 @@ final class HotelApiController extends Controller
         return $answer;
     }
 
-    public function cancel(string $id): JsonResponse|Response
+    public function cancel(string $id): Response
     {
         if (! $this->booking->cancel($id)) {
             return Problem::response(404, 'NotFound', 'There is no confirmed reservation ' . $id . '.');
@@ -235,7 +271,8 @@ final class HotelApiController extends Controller
 
         $this->cache->invalidate(); // after the cancel is saved in PostgreSQL
 
-        return response()->noContent();
+        // P12: a cancel is a write too: her next reads go to the primary for a while.
+        return $this->ownWrites->remember(response()->noContent());
     }
 
     private function toHttp(BookingResult $result): JsonResponse

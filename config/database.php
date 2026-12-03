@@ -99,6 +99,24 @@ return [
             'sslmode' => env('DB_SSLMODE', 'prefer'),
         ],
 
+        // P12: the same tables on the replica (bin/replica.sh, or the replica service in docker-compose.yml).
+        // Same database, user and password as the primary; only the port differs. It connects on the
+        // first read, not at boot, so the app starts even while the replica is down.
+        'replica' => [
+            'driver' => 'pgsql',
+            'host' => env('HOTEL_REPLICA_HOST', env('DB_HOST', '127.0.0.1')),
+            'port' => env('HOTEL_REPLICA_PORT', '5434'),
+            'database' => env('DB_DATABASE', 'laravel'),
+            'username' => env('DB_USERNAME', 'root'),
+            'password' => env('DB_PASSWORD', ''),
+            'charset' => env('DB_CHARSET', 'utf8'),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'search_path' => 'public',
+            'sslmode' => env('DB_SSLMODE', 'prefer'),
+            'options' => [PDO::ATTR_TIMEOUT => 2], // a stopped replica is noticed in 2 s, then the primary answers
+        ],
+
         'sqlsrv' => [
             'driver' => 'sqlsrv',
             'url' => env('DB_URL'),

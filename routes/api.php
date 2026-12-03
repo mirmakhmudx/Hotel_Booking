@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Route;
 // P07: the hotel app on HTTP. No /api prefix: the paths are the ones in docs/openapi.yaml.
 Route::get('/rooms/availability', [HotelApiController::class, 'availability']);
 Route::post('/reservations', [HotelApiController::class, 'reserve']);
+Route::get('/reservations/{id}', [HotelApiController::class, 'show']); // P12: the guest's booking page
 Route::delete('/reservations/{id}', [HotelApiController::class, 'cancel']);
 
 // P08: what the searches cost (searches, database questions, cache hits and misses).

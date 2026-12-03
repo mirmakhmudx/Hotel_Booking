@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Api\AvailabilityCache;
+use App\Api\Reads\DatabaseReads;
+use App\Api\Reads\Reads;
+use App\Api\Reads\ReadYourWrites;
 use App\Api\CountingReservationStore;
 use App\Api\KeyValueStore;
 use App\Api\LaravelKeyValueStore;
@@ -82,5 +85,15 @@ final class HotelServiceProvider extends ServiceProvider
         $this->app->singleton(KeyValueStore::class, fn ($app): KeyValueStore => new LaravelKeyValueStore($app->make(CacheRepository::class)));
         $this->app->singleton(Stats::class);
         $this->app->singleton(AvailabilityCache::class);
+
+        // P12: reads that may be a moment old go to the replica; a guest who has just written reads the
+        // primary for HOTEL_READ_YOUR_WRITES_SECONDS (default 5).
+        $this->app->singleton(Reads::class, fn ($app): Reads => new DatabaseReads(
+            $app,
+            $app->make('db'),
+            (string) config('database.default'),
+            (string) config('hotel.replica_connection', 'replica'),
+        ));
+        $this->app->singleton(ReadYourWrites::class, fn (): ReadYourWrites => ReadYourWrites::systemClock((int) config('hotel.read_your_writes_seconds', 5)));
     }
 }

@@ -21,4 +21,13 @@ return [
 
     // P10 Step 4: how many confirmations may wait. A confirmation that does not fit is refused and counted.
     'queue_capacity' => (int) env('HOTEL_QUEUE_CAPACITY', 10),
+
+    // P12: the connection (config/database.php) that answers reads which may be a moment old.
+    // replica = the streaming replica; pgsql = the primary itself, a replica that is never behind
+    // (the tests, and a laptop without bin/replica.sh).
+    'replica_connection' => env('HOTEL_REPLICA_CONNECTION', 'replica'),
+
+    // P12 Step 4: how long a guest's own reads stay on the primary after she writes. It must be far
+    // longer than the lag measured in docs/replica-lag.md.
+    'read_your_writes_seconds' => (int) env('HOTEL_READ_YOUR_WRITES_SECONDS', 5),
 ];

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hotel booking API
-  version: 1.4.0
+  version: 1.5.0
   description: Search free rooms, book a room, cancel a booking. Errors use problem details (RFC 9457).
 servers:
   - url: http://localhost:5080
@@ -52,6 +52,10 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Reservation" }
               example: { id: R101, status: Confirmed, notificationFailed: false }
+          headers:
+            Set-Cookie:
+              description: hotel-wrote-at, for 5 seconds (P12). While a client sends it back, its reads are answered by the primary, so it sees its own change.
+              schema: { type: string, example: "hotel-wrote-at=1795759482546; Max-Age=5; path=/; httponly; samesite=lax" }
         "400":
           description: InvalidRequest, InvalidDates or UnknownRoom.
           content:
@@ -78,6 +82,32 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
   /reservations/{id}:
+    get:
+      operationId: getReservation
+      summary: One reservation, as the guest's booking page shows it (P12)
+      description: Answered by the replica, which may be a moment behind the primary. For 5 seconds after the same client booked or cancelled (the hotel-wrote-at cookie) it is answered by the primary, so a guest always sees her own change. A cancelled reservation answers 200 with status Cancelled here, while DELETE answers it with 404.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, example: R101 }
+      responses:
+        "200":
+          description: The reservation, Confirmed or Cancelled.
+          headers:
+            Hotel-Read-From:
+              description: The database that answered, primary or replica. Diagnostic, for watching the replica in the lab; it may change, so do not build on it.
+              schema: { type: string, enum: [primary, replica] }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReservationDetails" }
+              example: { id: R101, room: R7, checkIn: "2026-11-12", checkOut: "2026-11-14", status: Confirmed }
+        "404":
+          description: NotFound when the database that answered has no reservation with this id. A replica that is behind answers this for a booking made a moment ago.
+          headers:
+            Hotel-Read-From:
+              schema: { type: string, enum: [primary, replica] }
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+              example: { title: NotFound, status: 404, detail: There is no reservation R101. }
     delete:
       operationId: cancel
       summary: Cancel a booking (R4)
@@ -86,6 +116,10 @@ paths:
       responses:
         "204":
           description: Cancelled. The reservation is kept as history and no longer blocks the room.
+          headers:
+            Set-Cookie:
+              description: hotel-wrote-at, for 5 seconds (P12), as after a booking.
+              schema: { type: string }
         "404":
           description: There is no confirmed reservation with this id.
           content:
@@ -148,6 +182,15 @@ components:
         id: { type: string, example: R101 }
         status: { type: string, enum: [Confirmed] }
         notificationFailed: { type: boolean }
+    ReservationDetails:
+      type: object
+      required: [id, room, checkIn, checkOut, status]
+      properties:
+        id: { type: string, example: R101 }
+        room: { type: string, example: R7 }
+        checkIn: { type: string, format: date }
+        checkOut: { type: string, format: date }
+        status: { type: string, enum: [Confirmed, Cancelled] }
     Problem:
       type: object
       required: [title, status, detail]

@@ -1,10 +1,13 @@
-# The hotel booking app's database and cache. Start: docker compose up -d   Stop: docker compose down
+# The hotel booking app's database, its replica and the cache. Start: docker compose up -d   Stop: docker compose down
 # Host ports: PostgreSQL 5433 (never clashes with a PostgreSQL already installed on your Mac, 5432),
-# Redis 6379. Change them with HOTEL_DB_PORT / HOTEL_REDIS_PORT.
+# the P12 replica 5434, Redis 6379. Change them with HOTEL_DB_PORT / HOTEL_REPLICA_PORT / HOTEL_REDIS_PORT.
 # The matching .env lines are in .env.example (DB_PORT=5433, DB_DATABASE=hotel, CACHE_STORE=redis).
+# Without Docker, bin/replica.sh makes the same replica from a PostgreSQL installed on the laptop.
 services:
   db:
     image: postgres:18
+    # P12: pg_hba.conf lets the replica in; the slot keeps at most 1 GB of changes for a stopped replica.
+    command: postgres -c hba_file=/etc/postgresql/pg_hba.conf -c max_slot_wal_keep_size=1GB
     environment:
       POSTGRES_DB: hotel
       POSTGRES_USER: hotel
@@ -12,7 +15,39 @@ services:
     ports:
       - "${HOTEL_DB_PORT:-5433}:5432"
     volumes:
+      - ./db/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro   # P12: who may connect, and how
       - hotel-data:/var/lib/postgresql   # the data survives a restart
+
+  # P12: a second PostgreSQL that copies every change db makes, and answers reads only.
+  replica:
+    image: postgres:18
+    user: postgres
+    environment:
+      PGPASSWORD: hotel
+    command:
+      - bash
+      - -c
+      - |
+        # The first start only: copy the whole database from db, then keep following it.
+        # The tables come from Laravel's migrations, not from an init.sql, so the replication slot
+        # (the primary keeps every change the replica has not received yet) is created here.
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          until psql -h db -U hotel -d hotel -qc "SELECT pg_create_physical_replication_slot('replica') WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = 'replica')" \
+                && pg_basebackup -h db -U hotel -D "$$PGDATA" -R -X stream -S replica --checkpoint=fast; do
+            echo "waiting for db..."; rm -rf "$$PGDATA"/*; sleep 1
+          done
+        fi
+        exec postgres
+    ports:
+      - "${HOTEL_REPLICA_PORT:-5434}:5432"
+    depends_on:
+      - db
+    healthcheck:
+      test: pg_isready -U hotel -d hotel
+      interval: 1s
+      retries: 120
+    volumes:
+      - replica-data:/var/lib/postgresql
 
   cache:
     image: redis:8
@@ -24,3 +59,4 @@ services:
 
 volumes:
   hotel-data:
+  replica-data:
