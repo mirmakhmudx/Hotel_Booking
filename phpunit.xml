@@ -30,6 +30,8 @@
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="HOTEL_QUEUE" value="memory"/>
         <env name="HOTEL_REPLICA_CONNECTION" value="pgsql"/>
+        <env name="HOTEL_PAYMENTS" value="simulated"/>
+        <env name="HOTEL_PAYMENTS_DATABASE" value="hotel_payments_test"/>
         <env name="HOTEL_EMAIL_SECONDS" value="0"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>

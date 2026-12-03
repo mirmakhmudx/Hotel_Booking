@@ -343,3 +343,47 @@ Decision: docs/adr-003-booking-concurrency.md (the constraint, the row lock in f
   Someone_who_has_not_written_reads_the_replica, Her_reads_go_back_to_the_replica_when_the_window_ends;
   plus a cancel sets the cookie / a cached search has no Hotel-Read-From, and a stopped replica does not stop the app.
 - Decision: docs/adr-006-read-replica.md.
+
+# P12b design notes
+
+## Before
+- One database holds everything a booking writes. The Payments module exists (P05) but a booking never calls it.
+
+## Step 1 · The payments database, the Laravel/Mac way
+- No Docker: `bash bin/payments.sh setup` sets `max_prepared_transactions = 10` (ALTER SYSTEM, then one restart
+  of PostgreSQL - `brew services restart` - with the replica stopped and started around it, because a replica must
+  allow at least as many), and creates `hotel_payments` and `hotel_payments_test` from `db/payments.sql`.
+- It is a second database on the same server, not a second server: it has its own tables and its own
+  transactions, which is all two-phase commit needs. docker-compose.yml has the sheet's `payments` service too
+  (host port 5435, because 5434 is P12's replica).
+- The decisions table is a migration in the hotel database (`php artisan migrate`).
+
+## Step 3 · The coordinator in the app
+- `PaymentService::takeDeposit($reservationId, $guestEmail, $amountCents)`, PaymentStatus gains Unavailable.
+  `PostgresPaymentService` (conditional UPDATE of the account, then the payment row), `InMemoryPaymentService`
+  (the deposit tests), `SimulatedPaymentService` (the tests written before P12b: `HOTEL_PAYMENTS=simulated`).
+- BookingService takes 120 EUR a night (`DEPOSIT_PER_NIGHT_CENTS`, `DateRange::nights()`). The sheet takes it
+  before the save; Laravel's code R101 comes from the INSERT, so it is taken right after it, and a booking whose
+  deposit was not paid is discarded (`ReservationStore::discard`) - in memory too.
+- `App\Api\Commit`: TwoPhaseCommit, Participant, PostgresParticipant, DecisionLog, PostgresDecisionLog, Outcome.
+  After `PREPARE TRANSACTION` the session has no transaction, but Laravel still counts one: `rollBack(0)` only resets
+  its count, because PDO sees nothing to roll back.
+- The unit of work (`HotelApiController::inUnitOfWork`): not 2xx → roll back both; 2xx and the payments connection
+  has no open transaction → commit the hotel database alone; otherwise two-phase commit named after the answer's id.
+- A failed connect is a bare PDOException whose code is the driver's (7), not the SQLSTATE: the payment service reads
+  `SQLSTATE[08006]` from the message to know the database is unreachable.
+- `bash bin/payments.sh stop|start`: the payments database shares the server, so "stop" is
+  `ALLOW_CONNECTIONS false` plus ending its sessions - to the app the same connection failure (SQLSTATE 08006).
+
+## Step 5 · Kill the coordinator
+- `HOTEL_CRASH_BETWEEN_PHASES=1` kills the PHP process with SIGKILL after the decision is written. Only with
+  `php artisan serve --no-reload`: without it artisan serve does not pass shell variables to its server.
+- Laravel difference: P09's row lock strategy has `lock_timeout = '5s'`, so the guest who meets a stuck promise gets
+  503 Busy every 5 s instead of waiting forever; with `HOTEL_CONCURRENCY=atomic` he waits with no end, as in the sheet.
+- pg_locks and pg_prepared_xacts are per server: both databases' promises are listed together, with a database column.
+
+## After
+- Tests: 93 green (84 + 3 coordinator tests with recording databases + 2 deposit tests with the in-memory payments
+  + 4 real two-phase commits against `hotel_payments_test`, skipped when it is missing).
+- openapi.yaml 1.6.0 (1.5.0 was P12): 402 DepositDeclined, 503 NotBooked.
+- Decision: docs/adr-007-two-phase-commit.md. Measured: docs/two-phase-cost.md. Traced: docs/two-databases.md.

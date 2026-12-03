@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Api\AvailabilityCache;
-use App\Api\Reads\DatabaseReads;
-use App\Api\Reads\Reads;
-use App\Api\Reads\ReadYourWrites;
+use App\Api\Commit\PostgresDecisionLog;
+use App\Api\Commit\TwoPhaseCommit;
 use App\Api\CountingReservationStore;
 use App\Api\KeyValueStore;
 use App\Api\LaravelKeyValueStore;
+use App\Api\Reads\DatabaseReads;
+use App\Api\Reads\Reads;
+use App\Api\Reads\ReadYourWrites;
 use App\Api\Stats;
 use App\Hotel\Notifications\CountingNotificationSender;
 use App\Hotel\Notifications\Internal\BoundedQueue;
@@ -21,6 +23,8 @@ use App\Hotel\Notifications\Internal\NotificationWorker;
 use App\Hotel\Notifications\Internal\QueuedNotificationSender;
 use App\Hotel\Notifications\Internal\RedisBoundedQueue;
 use App\Hotel\Notifications\NotificationSender;
+use App\Hotel\Payments\Internal\InMemoryPaymentService;
+use App\Hotel\Payments\Internal\PostgresPaymentService;
 use App\Hotel\Payments\Internal\SimulatedPaymentService;
 use App\Hotel\Payments\PaymentService;
 use App\Hotel\Reservations\ConcurrencyStrategy;
@@ -31,8 +35,8 @@ use App\Hotel\Reservations\ReservationStore;
 use App\Hotel\Rooms\Internal\EloquentRoomCatalog;
 use App\Hotel\Rooms\RoomCatalog;
 use App\Hotel\Support\NullPause;
-use App\Hotel\Support\SleepPause;
 use App\Hotel\Support\Pause;
+use App\Hotel\Support\SleepPause;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Redis\Factory as RedisFactory;
 use Illuminate\Support\ServiceProvider;
@@ -76,7 +80,35 @@ final class HotelServiceProvider extends ServiceProvider
             $app->make(BoundedQueue::class),
             $app->make(self::DELIVERY),
         ));
-        $this->app->bind(PaymentService::class, SimulatedPaymentService::class);
+        // P12b: HOTEL_PAYMENTS=postgres (default) | memory | simulated. One per process: the PostgreSQL one
+        // keeps nothing between requests - its transaction lives on the `payments` connection.
+        $this->app->singleton(PaymentService::class, fn ($app): PaymentService => match ((string) config('hotel.payments', 'postgres')) {
+            'memory' => new InMemoryPaymentService(),
+            'simulated' => new SimulatedPaymentService(),
+            default => new PostgresPaymentService($app->make('db')),
+        });
+
+        // P12b: the coordinator's own connections, one per database - copies of the request's ones under
+        // another name. COMMIT PREPARED may not run inside a transaction, and the decision must be committed
+        // on its own, before anybody is told; neither may wait behind a request's open transaction.
+        config([
+            'database.connections.hotel_commits' => config('database.connections.' . config('database.default')),
+            'database.connections.payments_commits' => config('database.connections.payments'),
+        ]);
+        $this->app->singleton(TwoPhaseCommit::class, fn ($app): TwoPhaseCommit => new TwoPhaseCommit(
+            new PostgresDecisionLog($app->make('db')->connection('hotel_commits')),
+            static function (string $job): void {
+                // Step 5: the coordinator dies after the decision is written and before anybody is told.
+                // SIGKILL stops the process the way a crash does: nothing unwinds, nothing more is sent.
+                if (! config('hotel.crash_between_phases')) {
+                    return;
+                }
+
+                error_log("HOTEL_CRASH_BETWEEN_PHASES: booking-{$job} and payment-{$job} are prepared and the decision "
+                    . 'is written; stopping before either database is told.');
+                function_exists('posix_kill') ? posix_kill(getmypid(), 9) : exit(1);
+            },
+        ));
         $this->app->bind(Pause::class, fn (): Pause => (float) config("hotel.slow_step", 0) > 0 ? new SleepPause((float) config("hotel.slow_step")) : new NullPause());
         // P09: HOTEL_CONCURRENCY=unprotected|atomic|optimistic|lock (default lock)
         $this->app->bind(ConcurrencyStrategy::class, fn (): ConcurrencyStrategy => ConcurrencyStrategy::from((string) config('hotel.concurrency', 'lock')));

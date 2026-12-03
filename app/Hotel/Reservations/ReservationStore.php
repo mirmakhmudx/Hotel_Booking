@@ -26,4 +26,11 @@ interface ReservationStore
      * The pause is the "slow step" between the check and the save (zero in normal runs).
      */
     public function placeIfFree(Reservation $reservation, ConcurrencyStrategy $strategy, Pause $pause): bool;
+
+    /**
+     * P12b · Takes back a reservation placeIfFree() just saved, because its deposit was not paid.
+     * In PostgreSQL the unit of work rolls the whole request back anyway; a list in memory has no
+     * transaction, so without this a declined deposit would leave the booking behind there.
+     */
+    public function discard(Reservation $reservation): void;
 }

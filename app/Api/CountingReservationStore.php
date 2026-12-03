@@ -43,6 +43,11 @@ final class CountingReservationStore implements ReservationStore
         $this->store->save($reservation);
     }
 
+    public function discard(Reservation $reservation): void
+    {
+        $this->store->discard($reservation);
+    }
+
     public function find(string $code): ?Reservation
     {
         $this->stats->add('databaseQueries');

@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Api\AvailabilityCache;
+use App\Api\Commit\Outcome;
+use App\Api\Commit\PostgresParticipant;
+use App\Api\Commit\TwoPhaseCommit;
 use App\Api\Reads\Reads;
 use App\Api\Reads\ReadYourWrites;
 use App\Api\Stats;
@@ -50,6 +53,7 @@ final class HotelApiController extends Controller
         private readonly IdempotencyStore $keys,
         private readonly Reads $reads,
         private readonly ReadYourWrites $ownWrites,
+        private readonly TwoPhaseCommit $coordinator,
     ) {
     }
 
@@ -174,17 +178,18 @@ final class HotelApiController extends Controller
         );
         $stay = new DateRange($checkIn, $checkOut);
 
-        // P11: no Idempotency-Key header means exactly the P10 behaviour. Only a request that carries
-        // one takes the new path. has(), not header(): an empty header is still a key.
-        $answer = $request->headers->has('Idempotency-Key')
-            ? $this->inOneTransaction(fn (): JsonResponse => $this->reserveOnce(
+        // P11: a request with an Idempotency-Key claims it first; one without books as P10 did. has(), not
+        // header(): an empty header is still a key. P12b: either way the booking and its deposit are
+        // written in open transactions in two databases, and the unit of work commits both or neither.
+        $answer = $this->inUnitOfWork(fn (): JsonResponse => $request->headers->has('Idempotency-Key')
+            ? $this->reserveOnce(
                 (string) $request->headers->get('Idempotency-Key'),
                 RequestHash::of($body['guestName'], $body['guestEmail'], $body['room'], $body['checkIn'], $body['checkOut']),
                 $guest,
                 $room,
                 $stay,
-            ))
-            : $this->reserveNow($guest, $room, $stay);
+            )
+            : $this->reserveNow($guest, $room, $stay));
 
         if ($answer->getStatusCode() === 201) {
             $this->cache->invalidate(); // after the booking is committed in PostgreSQL
@@ -246,21 +251,69 @@ final class HotelApiController extends Controller
      *
      * @param  callable(): JsonResponse  $work
      */
-    private function inOneTransaction(callable $work): JsonResponse
+    /**
+     * One booking request, as one unit of work (P11, then P12b).
+     *
+     * The hotel transaction is opened here; the payments transaction is opened by the payment service
+     * on the first deposit, so a request that took none never touches the payments database.
+     *   - not 2xx                 roll back both: a refused booking leaves no key, no row, no money taken
+     *   - 2xx, no deposit         commit the hotel database alone (a retry answered from its key)
+     *   - 2xx with a deposit      two databases changed: two-phase commit, named after the reservation
+     */
+    private function inUnitOfWork(callable $work): JsonResponse
     {
-        DB::beginTransaction();
+        $hotel = DB::connection();
+        $payments = DB::connection('payments'); // only an object: it connects when a deposit is taken
+        $hotel->beginTransaction();
 
         try {
             $answer = $work();
         } catch (Throwable $failure) {
-            DB::rollBack();
+            $this->rollBackBoth($hotel, $payments);
 
             throw $failure;
         }
 
-        $answer->isSuccessful() ? DB::commit() : DB::rollBack();
+        if (! $answer->isSuccessful()) {
+            $this->rollBackBoth($hotel, $payments);
 
-        return $answer;
+            return $answer;
+        }
+
+        if ($payments->transactionLevel() === 0) {
+            $hotel->commit();
+
+            return $answer;
+        }
+
+        // P12b: two databases changed. They commit together, or neither does.
+        try {
+            $outcome = $this->coordinator->commit((string) $answer->getData(true)['id'], [
+                new PostgresParticipant('booking', $hotel, DB::connection('hotel_commits')),
+                new PostgresParticipant('payment', $payments, DB::connection('payments_commits')),
+            ]);
+        } finally {
+            $this->rollBackBoth($hotel, $payments); // a participant never asked still has its transaction open
+        }
+
+        return $outcome === Outcome::Committed
+            ? $answer
+            : Problem::response(503, 'NotBooked', 'The two databases could not both promise to commit, so nothing was booked.');
+    }
+
+    private function rollBackBoth(\Illuminate\Database\Connection $hotel, \Illuminate\Database\Connection $payments): void
+    {
+        if ($hotel->transactionLevel() > 0) {
+            $hotel->rollBack(0);
+        }
+
+        if ($payments->transactionLevel() > 0) {
+            try {
+                $payments->rollBack(0);
+            } catch (Throwable) {
+                DB::purge('payments'); // the payments database is gone: its session ends, and so does its transaction
+            }
+        }
     }
 
     public function cancel(string $id): Response
@@ -285,6 +338,8 @@ final class HotelApiController extends Controller
             ], 201),
             BookingOutcome::Unavailable => Problem::response(409, 'Unavailable', 'The room is booked for at least one night of this stay.'),
             BookingOutcome::InvalidDates => Problem::response(400, 'InvalidDates', self::STAY_DETAIL),
+            BookingOutcome::DepositDeclined => Problem::response(402, 'DepositDeclined', 'The deposit for this stay could not be taken.'),
+            BookingOutcome::PaymentsUnavailable => Problem::response(503, 'NotBooked', 'The payments database did not answer, so nothing was booked.'),
         };
     }
 

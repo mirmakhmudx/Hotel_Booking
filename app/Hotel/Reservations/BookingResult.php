@@ -31,6 +31,16 @@ final readonly class BookingResult implements Stringable
         return new self(BookingOutcome::InvalidDates);
     }
 
+    public static function depositDeclined(): self
+    {
+        return new self(BookingOutcome::DepositDeclined);
+    }
+
+    public static function paymentsUnavailable(): self
+    {
+        return new self(BookingOutcome::PaymentsUnavailable);
+    }
+
     public function isAccepted(): bool
     {
         return $this->outcome === BookingOutcome::Accepted;

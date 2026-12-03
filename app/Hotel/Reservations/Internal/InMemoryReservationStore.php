@@ -42,6 +42,11 @@ final class InMemoryReservationStore implements ReservationStore
         $this->rows[(int) $reservation->getKey()] = $reservation;
     }
 
+    public function discard(Reservation $reservation): void
+    {
+        unset($this->rows[(int) $reservation->getKey()]);
+    }
+
     public function find(string $code): ?Reservation
     {
         $id = Reservation::idFromCode($code);

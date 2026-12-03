@@ -30,4 +30,13 @@ return [
     // P12 Step 4: how long a guest's own reads stay on the primary after she writes. It must be far
     // longer than the lag measured in docs/replica-lag.md.
     'read_your_writes_seconds' => (int) env('HOTEL_READ_YOUR_WRITES_SECONDS', 5),
+
+    // P12b: where deposits are taken. postgres = the payments database, committed together with the
+    // booking by two-phase commit; memory = the four guests' accounts in an array; simulated = always
+    // paid, no account (the tests written before P12b).
+    'payments' => env('HOTEL_PAYMENTS', 'postgres'),
+
+    // P12b Step 5: 1 stops the app right after the decision is written, before either database is told.
+    // artisan serve passes shell variables to the server only with --no-reload.
+    'crash_between_phases' => (bool) env('HOTEL_CRASH_BETWEEN_PHASES', false),
 ];

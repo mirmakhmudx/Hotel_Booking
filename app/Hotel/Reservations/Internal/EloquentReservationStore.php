@@ -46,6 +46,11 @@ final class EloquentReservationStore implements ReservationStore
         $reservation->save();
     }
 
+    public function discard(Reservation $reservation): void
+    {
+        $reservation->delete(); // inside the request's transaction, which is rolled back as well
+    }
+
     public function find(string $code): ?Reservation
     {
         $id = Reservation::idFromCode($code);

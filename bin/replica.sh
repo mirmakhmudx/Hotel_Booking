@@ -64,7 +64,8 @@ now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
 pg_ctl_() { "$(bin_dir)/pg_ctl" -D "$REPLICA_DIR" "$@"; }
 
 start() {
-    pg_ctl_ -o "-p $REPLICA_PORT -k /tmp" -l "$LOG" -w -t 60 start >/dev/null
+    # P12b: a replica must allow at least as many prepared transactions as the primary, or it stops replaying.
+    pg_ctl_ -o "-p $REPLICA_PORT -k /tmp -c max_prepared_transactions=10" -l "$LOG" -w -t 60 start >/dev/null
     echo "Replica running on port $REPLICA_PORT (log: $LOG)."
 }
 

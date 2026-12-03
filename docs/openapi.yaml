@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hotel booking API
-  version: 1.5.0
+  version: 1.6.0
   description: Search free rooms, book a room, cancel a booking. Errors use problem details (RFC 9457).
 servers:
   - url: http://localhost:5080
@@ -61,6 +61,12 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "402":
+          description: DepositDeclined when the guest's account cannot pay the deposit, 120 EUR a night (P12b). Nothing is booked and nothing is taken.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+              example: { title: DepositDeclined, status: 402, detail: The deposit for this stay could not be taken. }
         "409":
           description: Unavailable. The room is booked for at least one night of this stay.
           content:
@@ -73,7 +79,7 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
               example: { title: IdempotencyKeyReused, status: 422, detail: This key was used for a different request. }
         "503":
-          description: Busy. Too many bookings for this room at the same moment (lock timeout, deadlock or every optimistic attempt lost). Nothing was saved; try again after Retry-After seconds.
+          description: Busy - too many bookings for this room at the same moment (lock timeout, deadlock or every optimistic attempt lost); try again after Retry-After seconds. NotBooked (P12b) - the payments database did not answer, or the two databases could not both promise to commit. Either way nothing is booked and nothing is taken, and the same request can be sent again.
           headers:
             Retry-After:
               schema: { type: integer }
@@ -197,8 +203,8 @@ components:
       properties:
         title:
           type: string
-          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, Busy, IdempotencyKeyReused]
-          description: The error's name. Clients compare this value; detail is a sentence for people and may change.
+          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, Busy, IdempotencyKeyReused, DepositDeclined, NotBooked]
+          description: The error's name. Clients compare this value; detail is a sentence for people and may change. New titles can be added in a later version, so treat a title you do not know as a generic error for its status code.
         status: { type: integer, example: 409 }
         detail: { type: string }
     Stats:

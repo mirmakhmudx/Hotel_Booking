@@ -25,6 +25,12 @@ final class DateRange
         $this->checkOut = CarbonImmutable::parse($checkOut)->startOfDay();
     }
 
+    /** P12b: the nights of the stay - what the deposit is counted in. 12-14 November is 2. */
+    public function nights(): int
+    {
+        return max(0, (int) $this->checkIn->diffInDays($this->checkOut));
+    }
+
     public function isValid(): bool
     {
         return $this->checkOut->greaterThan($this->checkIn);

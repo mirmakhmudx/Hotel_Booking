@@ -117,6 +117,24 @@ return [
             'options' => [PDO::ATTR_TIMEOUT => 2], // a stopped replica is noticed in 2 s, then the primary answers
         ],
 
+        // P12b: the payments database - not a copy of the hotel database, a different database that holds
+        // the guests' money and commits on its own (bin/payments.sh setup, or the payments service in
+        // docker-compose.yml). A stopped one answers within 2 s, so a booking is refused instead of hanging.
+        'payments' => [
+            'driver' => 'pgsql',
+            'host' => env('HOTEL_PAYMENTS_HOST', env('DB_HOST', '127.0.0.1')),
+            'port' => env('HOTEL_PAYMENTS_PORT', env('DB_PORT', '5432')),
+            'database' => env('HOTEL_PAYMENTS_DATABASE', 'hotel_payments'),
+            'username' => env('DB_USERNAME', 'root'),
+            'password' => env('DB_PASSWORD', ''),
+            'charset' => env('DB_CHARSET', 'utf8'),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'search_path' => 'public',
+            'sslmode' => env('DB_SSLMODE', 'prefer'),
+            'options' => [PDO::ATTR_TIMEOUT => 2],
+        ],
+
         'sqlsrv' => [
             'driver' => 'sqlsrv',
             'url' => env('DB_URL'),
