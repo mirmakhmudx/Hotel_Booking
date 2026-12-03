@@ -202,6 +202,20 @@ return [
             'backoff_cap' => env('REDIS_BACKOFF_CAP', 1000),
         ],
 
+        // P12c: the message broker - a second Redis, kept apart from the cache: the cache may forget, the
+        // broker may not (bin/broker.sh starts it with appendfsync always). Two-second timeouts: a broker
+        // that is down shows up in hotel:outbox's loop, which says so once and tries every second.
+        'broker' => [
+            'url' => env('HOTEL_BROKER_URL'),
+            'host' => env('HOTEL_BROKER_HOST', env('REDIS_HOST', '127.0.0.1')),
+            'username' => env('REDIS_USERNAME'),
+            'password' => env('REDIS_PASSWORD'),
+            'port' => env('HOTEL_BROKER_PORT', '6381'),
+            'database' => '0',
+            'timeout' => 2,
+            'read_write_timeout' => 2,
+        ],
+
         'cache' => [
             'url' => env('REDIS_URL'),
             'host' => env('REDIS_HOST', '127.0.0.1'),

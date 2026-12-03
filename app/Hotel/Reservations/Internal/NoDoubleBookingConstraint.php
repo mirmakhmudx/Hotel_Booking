@@ -23,7 +23,7 @@ final class NoDoubleBookingConstraint
     {
         DB::statement('CREATE EXTENSION IF NOT EXISTS btree_gist');
         DB::statement(sprintf(
-            "ALTER TABLE reservations ADD CONSTRAINT %s EXCLUDE USING gist (room_id WITH =, daterange(check_in, check_out, '[)') WITH &&) WHERE (status = 'Confirmed')",
+            "ALTER TABLE reservations ADD CONSTRAINT %s EXCLUDE USING gist (room_id WITH =, daterange(check_in, check_out, '[)') WITH &&) WHERE (status IN ('Pending', 'Confirmed'))",
             self::NAME,
         ));
     }

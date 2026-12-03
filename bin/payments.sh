@@ -8,7 +8,7 @@
 #                                   from db/payments.sql
 #   bash bin/payments.sh check      Step 1's checks: 10 three times, four accounts, decisions = 0
 #   bash bin/payments.sh prepared   the promises still waiting, on every database of the server
-#   bash bin/payments.sh balances   the four guests' accounts and the payments taken
+#   bash bin/payments.sh balances   the four guests' cards and the card company's charges (P12c)
 #   bash bin/payments.sh stop       the payments database stops answering (Step 3's "docker compose stop payments")
 #   bash bin/payments.sh start      ... and answers again
 #   bash bin/payments.sh reset      hotel_payments from scratch: the four accounts back to 500/500/500/100
@@ -85,6 +85,8 @@ create_payments_database() {
         payments_on "$db" -q -v ON_ERROR_STOP=1 -f db/payments.sql
         echo "Loaded db/payments.sql into $db: the accounts are open."
     fi
+    # P12c: the card company's columns and its record of charges, on a database made in P12b too.
+    payments_on "$db" -q -v ON_ERROR_STOP=1 -f db/payments-p12c.sql
 }
 
 case "${1:-}" in
@@ -116,8 +118,8 @@ prepared)
     server -c "SELECT gid, database, prepared FROM pg_prepared_xacts ORDER BY prepared"
     ;;
 balances)
-    payments -c "SELECT guest_email, balance FROM accounts WHERE guest_email NOT LIKE 'guest%' ORDER BY guest_email" \
-             -c "SELECT * FROM payments ORDER BY reservation_id"
+    payments -c "SELECT guest_email, balance, closed FROM accounts WHERE guest_email NOT LIKE 'guest%' ORDER BY guest_email" \
+             -c "SELECT request_id, reservation_id, kind, amount FROM charges ORDER BY reservation_id, request_id"
     ;;
 reset)
     if [ "$(server -tAc "SELECT count(*) FROM pg_prepared_xacts WHERE database = '$PAYMENTS_DB'")" != 0 ]; then

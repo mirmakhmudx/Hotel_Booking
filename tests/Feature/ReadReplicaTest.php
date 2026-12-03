@@ -53,6 +53,7 @@ final class ReadReplicaTest extends TestCase
 
         $this->read('/reservations/R101')->assertOk()->assertExactJson([
             'id' => 'R101', 'room' => 'R7', 'checkIn' => '2026-11-12', 'checkOut' => '2026-11-14', 'status' => 'Confirmed',
+            'specialRequest' => null, 'version' => [], // P12c Step 5 ({} on the wire)
         ]);
 
         $this->read('/reservations/R999')->assertNotFound()->assertExactJson([

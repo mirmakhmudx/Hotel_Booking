@@ -48,6 +48,11 @@ final class PostgresIdempotencyStore implements IdempotencyStore
         DB::update('UPDATE idempotency_keys SET reservation_id = ? WHERE key = ?', [$reservationCode, $key]);
     }
 
+    public function releaseFor(string $reservationCode): void
+    {
+        DB::delete('DELETE FROM idempotency_keys WHERE reservation_id = ?', [$reservationCode]);
+    }
+
     public function release(string $key): void
     {
         DB::delete('DELETE FROM idempotency_keys WHERE key = ?', [$key]);

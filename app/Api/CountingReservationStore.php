@@ -8,6 +8,7 @@ use App\Hotel\Reservations\ConcurrencyStrategy;
 use App\Hotel\Reservations\DateRange;
 use App\Hotel\Reservations\Reservation;
 use App\Hotel\Reservations\ReservationStore;
+use App\Hotel\Reservations\SpecialRequestState;
 use App\Hotel\Rooms\Room;
 use App\Hotel\Support\Pause;
 
@@ -43,9 +44,21 @@ final class CountingReservationStore implements ReservationStore
         $this->store->save($reservation);
     }
 
-    public function discard(Reservation $reservation): void
+    public function lockSpecialRequest(string $code): ?SpecialRequestState
     {
-        $this->store->discard($reservation);
+        $this->stats->add('databaseQueries');
+
+        return $this->store->lockSpecialRequest($code);
+    }
+
+    public function writeSpecialRequest(string $code, ?string $text, array $version): void
+    {
+        $this->store->writeSpecialRequest($code, $text, $version);
+    }
+
+    public function keepClash(string $code, SpecialRequestState $kept, ?string $otherText, array $otherVersion): void
+    {
+        $this->store->keepClash($code, $kept, $otherText, $otherVersion);
     }
 
     public function find(string $code): ?Reservation

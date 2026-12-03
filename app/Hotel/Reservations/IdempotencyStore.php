@@ -30,4 +30,10 @@ interface IdempotencyStore
      * crashed and the server simply answered 409.
      */
     public function release(string $key): void;
+
+    /**
+     * P12c · The saga decided "not booked" for this reservation (R102): free the key that produced it, in
+     * the same transaction, so the same request with the same key later is a new attempt (P11's rule).
+     */
+    public function releaseFor(string $reservationCode): void;
 }

@@ -28,9 +28,19 @@ interface ReservationStore
     public function placeIfFree(Reservation $reservation, ConcurrencyStrategy $strategy, Pause $pause): bool;
 
     /**
-     * P12b · Takes back a reservation placeIfFree() just saved, because its deposit was not paid.
-     * In PostgreSQL the unit of work rolls the whole request back anyway; a list in memory has no
-     * transaction, so without this a declined deposit would leave the booking behind there.
+     * P12c Step 5 · The special request and its version, locked until the transaction ends (FOR UPDATE):
+     * two edits of one booking at the same moment are compared one after the other, each against what
+     * the other left - never both against the same old version. Null when there is no such reservation.
      */
-    public function discard(Reservation $reservation): void;
+    public function lockSpecialRequest(string $code): ?SpecialRequestState;
+
+    /** @param  array<string, int>  $version */
+    public function writeSpecialRequest(string $code, ?string $text, array $version): void;
+
+    /**
+     * Keeps both sides of a clash for the front desk. The same clash sent twice is still one clash.
+     *
+     * @param  array<string, int>  $otherVersion
+     */
+    public function keepClash(string $code, SpecialRequestState $kept, ?string $otherText, array $otherVersion): void;
 }

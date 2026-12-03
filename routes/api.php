@@ -8,6 +8,7 @@ Route::get('/rooms/availability', [HotelApiController::class, 'availability']);
 Route::post('/reservations', [HotelApiController::class, 'reserve']);
 Route::get('/reservations/{id}', [HotelApiController::class, 'show']); // P12: the guest's booking page
 Route::delete('/reservations/{id}', [HotelApiController::class, 'cancel']);
+Route::put('/reservations/{id}/special-request', [HotelApiController::class, 'editSpecialRequest']); // P12c Step 5
 
 // P08: what the searches cost (searches, database questions, cache hits and misses).
 Route::get('/stats', [HotelApiController::class, 'stats']);

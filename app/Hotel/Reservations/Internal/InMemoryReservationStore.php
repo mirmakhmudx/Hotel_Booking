@@ -8,6 +8,7 @@ use App\Hotel\Reservations\ConcurrencyStrategy;
 use App\Hotel\Reservations\DateRange;
 use App\Hotel\Reservations\Reservation;
 use App\Hotel\Reservations\ReservationStore;
+use App\Hotel\Reservations\SpecialRequestState;
 use App\Hotel\Rooms\Room;
 use App\Hotel\Support\Pause;
 
@@ -42,9 +43,29 @@ final class InMemoryReservationStore implements ReservationStore
         $this->rows[(int) $reservation->getKey()] = $reservation;
     }
 
-    public function discard(Reservation $reservation): void
+    /** @var list<array{0: string, 1: ?string, 2: array<string, int>, 3: ?string, 4: array<string, int>}> P12c: the clashes kept */
+    public array $clashes = [];
+
+    public function lockSpecialRequest(string $code): ?SpecialRequestState
     {
-        unset($this->rows[(int) $reservation->getKey()]);
+        $row = $this->find($code);
+
+        return $row === null ? null : new SpecialRequestState($row->status, $row->special_request, $row->version ?? []);
+    }
+
+    public function writeSpecialRequest(string $code, ?string $text, array $version): void
+    {
+        $row = $this->find($code);
+        $row?->forceFill(['special_request' => $text, 'version' => $version]);
+    }
+
+    public function keepClash(string $code, SpecialRequestState $kept, ?string $otherText, array $otherVersion): void
+    {
+        $clash = [$code, $kept->text, $kept->version, $otherText, $otherVersion];
+
+        if (! in_array($clash, $this->clashes, true)) {
+            $this->clashes[] = $clash;
+        }
     }
 
     public function find(string $code): ?Reservation

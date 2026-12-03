@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hotel booking API
-  version: 1.6.0
+  version: 1.7.0
   description: Search free rooms, book a room, cancel a booking. Errors use problem details (RFC 9457).
 servers:
   - url: http://localhost:5080
@@ -62,13 +62,18 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "402":
-          description: DepositDeclined when the guest's account cannot pay the deposit, 120 EUR a night (P12b). Nothing is booked and nothing is taken.
+          description: DepositDeclined when the card company declines the deposit, 120 EUR a night. Nothing was taken; the held reservation is Cancelled (P12c).
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
-              example: { title: DepositDeclined, status: 402, detail: The deposit for this stay could not be taken. }
+              example: { title: DepositDeclined, status: 402, detail: The card company declined the deposit for this stay. Nothing was taken. }
         "409":
-          description: Unavailable. The room is booked for at least one night of this stay.
+          description: Unavailable - the room is booked, or out of service, for at least one night of this stay (nothing was written). RoomWithdrawn (P12c) - the room went out of service after the deposit was taken; the reservation is Cancelled and the deposit is being refunded. BookingInProgress (P12c) - a repeat with the same Idempotency-Key while that booking is still being made; send it again after Retry-After seconds.
+          headers:
+            Retry-After:
+              description: Only with BookingInProgress.
+              schema: { type: integer }
+              example: 1
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -79,7 +84,7 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
               example: { title: IdempotencyKeyReused, status: 422, detail: This key was used for a different request. }
         "503":
-          description: Busy - too many bookings for this room at the same moment (lock timeout, deadlock or every optimistic attempt lost); try again after Retry-After seconds. NotBooked (P12b) - the payments database did not answer, or the two databases could not both promise to commit. Either way nothing is booked and nothing is taken, and the same request can be sent again.
+          description: Busy - too many bookings for this room at the same moment (lock timeout, deadlock or every optimistic attempt lost); nothing was written, try again after Retry-After seconds. DepositUnconfirmed (P12c) - the card company did not answer; nothing is booked (the reservation is Cancelled) and any deposit it took will be refunded. NotBooked was P12b's and is no longer sent.
           headers:
             Retry-After:
               schema: { type: integer }
@@ -87,6 +92,53 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /reservations/{id}/special-request:
+    put:
+      operationId: editSpecialRequest
+      summary: Change the guest's special request (P12c), saying which version the change was based on
+      description: One counter per machine that changed it (a version vector). This app is machine A; the front desk's tablet, which works offline, is machine B. The app compares basedOn with the stored version counter by counter - the same or newer is stored and counted, older is refused, and a change neither side saw is kept as a clash for the front desk.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, example: R101 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [specialRequest, basedOn]
+              properties:
+                specialRequest: { type: [string, "null"], minLength: 1, maxLength: 200, description: null for no request }
+                basedOn: { $ref: "#/components/schemas/Version" }
+            example: { specialRequest: late checkout, basedOn: {} }
+      responses:
+        "200":
+          description: Stored. The new version counts this change on machine A. Sets the hotel-wrote-at cookie (P12).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, specialRequest, version]
+                properties:
+                  id: { type: string }
+                  specialRequest: { type: [string, "null"] }
+                  version: { $ref: "#/components/schemas/Version" }
+              example: { id: R101, specialRequest: late checkout, version: { A: 1 } }
+        "400":
+          description: InvalidRequest - not a specialRequest (1 to 200 characters, or null) and a basedOn object, or a basedOn counting changes on machine A that A never made.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: NotFound - there is no confirmed reservation with this id.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: VersionStale - the change was based on an older version; read the reservation again, then change it. EditClash - the change and the stored one were made without seeing each other; both are kept and the front desk decides.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+              example: { title: EditClash, status: 409, detail: This change and the reservation's were made without seeing each other. Both are kept; the front desk will decide. }
   /reservations/{id}:
     get:
       operationId: getReservation
@@ -104,7 +156,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ReservationDetails" }
-              example: { id: R101, room: R7, checkIn: "2026-11-12", checkOut: "2026-11-14", status: Confirmed }
+              example: { id: R101, room: R7, checkIn: "2026-11-12", checkOut: "2026-11-14", status: Confirmed, specialRequest: late checkout, version: { A: 1 } }
         "404":
           description: NotFound when the database that answered has no reservation with this id. A replica that is behind answers this for a booking made a moment ago.
           headers:
@@ -190,20 +242,27 @@ components:
         notificationFailed: { type: boolean }
     ReservationDetails:
       type: object
-      required: [id, room, checkIn, checkOut, status]
+      required: [id, room, checkIn, checkOut, status, specialRequest, version]
       properties:
         id: { type: string, example: R101 }
         room: { type: string, example: R7 }
         checkIn: { type: string, format: date }
         checkOut: { type: string, format: date }
-        status: { type: string, enum: [Confirmed, Cancelled] }
+        status: { type: string, enum: [Pending, Confirmed, Cancelled], description: "Pending while the booking is being made (P12c); Cancelled also means never confirmed." }
+        specialRequest: { type: [string, "null"] }
+        version: { $ref: "#/components/schemas/Version" }
+    Version:
+      type: object
+      description: One counter per machine that changed the special request (P12c). {} before any change.
+      additionalProperties: { type: integer, minimum: 0 }
+      example: { A: 1 }
     Problem:
       type: object
       required: [title, status, detail]
       properties:
         title:
           type: string
-          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, Busy, IdempotencyKeyReused, DepositDeclined, NotBooked]
+          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, Busy, IdempotencyKeyReused, DepositDeclined, NotBooked, RoomWithdrawn, DepositUnconfirmed, BookingInProgress, VersionStale, EditClash]
           description: The error's name. Clients compare this value; detail is a sentence for people and may change. New titles can be added in a later version, so treat a title you do not know as a generic error for its status code.
         status: { type: integer, example: 409 }
         detail: { type: string }

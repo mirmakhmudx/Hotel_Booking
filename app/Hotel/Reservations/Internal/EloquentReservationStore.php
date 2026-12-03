@@ -9,6 +9,8 @@ use App\Hotel\Reservations\DateRange;
 use App\Hotel\Reservations\Reservation;
 use App\Hotel\Reservations\ReservationStatus;
 use App\Hotel\Reservations\ReservationStore;
+use App\Hotel\Reservations\SpecialRequestState;
+use App\Hotel\Reservations\Versions;
 use App\Hotel\Reservations\TooMuchContention;
 use App\Hotel\Rooms\Room;
 use App\Hotel\Support\Pause;
@@ -46,9 +48,30 @@ final class EloquentReservationStore implements ReservationStore
         $reservation->save();
     }
 
-    public function discard(Reservation $reservation): void
+    public function lockSpecialRequest(string $code): ?SpecialRequestState
     {
-        $reservation->delete(); // inside the request's transaction, which is rolled back as well
+        $id = Reservation::idFromCode($code);
+        $row = $id === null ? null : DB::selectOne('SELECT status, special_request, version FROM reservations WHERE id = ? FOR UPDATE', [$id]);
+
+        return $row === null ? null : new SpecialRequestState(
+            ReservationStatus::from($row->status),
+            $row->special_request,
+            json_decode((string) $row->version, true) ?: [],
+        );
+    }
+
+    public function writeSpecialRequest(string $code, ?string $text, array $version): void
+    {
+        DB::update('UPDATE reservations SET special_request = ?, version = CAST(? AS jsonb), updated_at = now() WHERE id = ?',
+            [$text, Versions::toJson($version), Reservation::idFromCode($code)]);
+    }
+
+    public function keepClash(string $code, SpecialRequestState $kept, ?string $otherText, array $otherVersion): void
+    {
+        // ON CONFLICT DO NOTHING: the tablet sending the same edit twice is still one clash.
+        DB::insert('INSERT INTO clashes (reservation_id, kept_request, kept_version, other_request, other_version)
+                    VALUES (?, ?, CAST(? AS jsonb), ?, CAST(? AS jsonb)) ON CONFLICT DO NOTHING',
+            [$code, $kept->text, Versions::toJson($kept->version), $otherText, Versions::toJson($otherVersion)]);
     }
 
     public function find(string $code): ?Reservation
@@ -157,7 +180,7 @@ final class EloquentReservationStore implements ReservationStore
                     SELECT ?::bigint, ?::bigint, ?::date, ?::date, ?::varchar, NOW(), NOW()
                     WHERE NOT EXISTS (
                         SELECT 1 FROM reservations
-                        WHERE room_id = ?::bigint AND status = ?::varchar
+                        WHERE room_id = ?::bigint AND status IN ('Pending', 'Confirmed')
                           AND check_in < ?::date AND check_out > ?::date
                     )
                     RETURNING id
@@ -166,9 +189,8 @@ final class EloquentReservationStore implements ReservationStore
                     $reservation->room_id,
                     $stay->checkIn->toDateString(),
                     $stay->checkOut->toDateString(),
-                    ReservationStatus::Confirmed->value,
+                    $reservation->status->value,
                     $reservation->room_id,
-                    ReservationStatus::Confirmed->value,
                     $stay->checkOut->toDateString(),
                     $stay->checkIn->toDateString(),
                 ]);

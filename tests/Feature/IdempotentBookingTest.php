@@ -92,10 +92,14 @@ final class IdempotentBookingTest extends TestCase
     {
         $answers = $this->twoProcessesAtOnce('k-same-moment', self::MAYA);
 
-        $this->assertSame([
+        // P12c: the first one's hold commits at once, so the second finds the key - and, if the saga is still
+        // charging, is told 409 BookingInProgress (send it again in a moment) instead of waiting as in P11.
+        sort($answers);
+        $this->assertSame('201 {"id":"R101","status":"Confirmed","notificationFailed":false}', $answers[0]);
+        $this->assertContains($answers[1], [
             '201 {"id":"R101","status":"Confirmed","notificationFailed":false}',
-            '201 {"id":"R101","status":"Confirmed","notificationFailed":false}',
-        ], $answers);
+            '409 {"title":"BookingInProgress","status":409,"detail":"This booking is still being made. Send the same request again in a moment."}',
+        ]);
         $this->assertSame(1, Reservation::query()->count());
     }
 

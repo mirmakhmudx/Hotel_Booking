@@ -1,6 +1,6 @@
 # Hotel booking
 
-The course project of the software design practices P03–P12b: a small hotel takes bookings on its
+The course project of the software design practices P03–P12c: a small hotel takes bookings on its
 website and at the reception desk, and one room never has two guests on the same night.
 
 Built with PHP 8.3 and Laravel 13 instead of the six languages of the activity sheets; every
@@ -19,6 +19,7 @@ practice's requirements are mapped onto Laravel (see `docs/design-notes.md`, "La
 | P11 | Safe retries: Idempotency-Key claimed in the booking's transaction, 422 for a reused key, retry helper with backoff and jitter | `docs/adr-005-idempotent-booking.md`, `tests/Feature/IdempotentBookingTest.php` |
 | P12 | Read replica: GET /reservations/{id}, reads that may be a moment old go to the replica, read-your-writes cookie for 5 s, fallback to the primary | `bin/replica.sh`, `docs/replica-lag.md`, `docs/adr-006-read-replica.md`, `tests/Feature/ReadReplicaTest.php` |
 | P12b | A deposit of 120 EUR a night in a second database (payments), committed with the booking by two-phase commit; 402 DepositDeclined, 503 NotBooked; the coordinator killed between the phases and finished by hand | `bin/payments.sh`, `docs/two-databases.md`, `docs/two-phase-cost.md`, `docs/adr-007-two-phase-commit.md` |
+| P12c | The confirmation as an outbox row (relay, broker, email service), the booking as a saga with a card company (hold, charge, confirm; refund; in-tray), version vectors on the special request | `bin/broker.sh`, `php artisan hotel:outbox`, `php artisan hotel:recover`, `docs/outbox-trace.md`, `docs/saga-trace.md`, `docs/clash-report.md`, `docs/adr-008-sagas-and-one-database.md` |
 
 ## Start it
 
@@ -74,6 +75,9 @@ bash bin/replica.sh pause|resume|stop|start|lag|check|sync|async   # P12 experim
 bash bin/payments.sh setup       # P12b: max_prepared_transactions = 10, the hotel_payments database
 bash bin/payments.sh check|prepared|balances|stop|start|reset|psql|hotel   # P12b experiments
 php tools/commit_cost.php        # P12b Step 4: one after the other vs two-phase commit, 200 times each
+bash bin/broker.sh start|stop|ping|notes   # P12c: the message broker, a second Redis on port 6381
+php artisan hotel:outbox         # P12c: the relay and the email service - delivers every confirmation note
+php artisan hotel:recover        # P12c: carries on every unfinished booking (run it before serve)
 bash tools/queue-trace.sh        # every P10 experiment; writes docs/queue-trace.md (empties the database)
 ```
 
@@ -92,9 +96,11 @@ The test database (`hotel_booking_test`) is emptied by the tests: never point it
 | `HOTEL_REPLICA_PORT` | `5434` | the read replica's port (P12); a replica that is not running only means reads fall back to the primary |
 | `HOTEL_REPLICA_CONNECTION` | `replica` | `pgsql` reads everything from the primary (the tests: a replica that is never behind) |
 | `HOTEL_READ_YOUR_WRITES_SECONDS` | `5` | how long a guest's own reads stay on the primary after she books or cancels |
-| `HOTEL_PAYMENTS` | `postgres` | where deposits are taken: `postgres` (two-phase commit), `memory`, `simulated` (always paid; the tests) |
+| `HOTEL_PAYMENTS` | `postgres` | the card company: `postgres` (its database, hotel_payments), `memory`, `simulated` (always charged; the tests) |
 | `HOTEL_PAYMENTS_DATABASE` | `hotel_payments` | the payments database (`HOTEL_PAYMENTS_HOST`/`_PORT` default to `DB_HOST`/`DB_PORT`) |
-| `HOTEL_CRASH_BETWEEN_PHASES` | off | `1` stops the app after the decision, before phase two (P12b Step 5; with `php artisan serve --no-reload`) |
+| `HOTEL_NOTIFICATIONS` | `outbox` | `outbox`: the note in the booking's transaction, delivered by `hotel:outbox` (P12c); `queue`: P10's queue |
+| `HOTEL_BROKER_PORT` | `6381` | the broker Redis (P12c) |
+| `HOTEL_CRASH_AFTER_CHARGE` / `HOTEL_CRASH_BEFORE_MARK` | off | `1` stops the server after the charge / `hotel:outbox` after publishing (P12c Steps 4 and 2) |
 
 Whatever the strategy, the database constraint `reservations_no_double_booking` keeps the rule
 (ADR-003); a refused booking answers 409 Unavailable, a room too busy to decide answers 503 Busy.

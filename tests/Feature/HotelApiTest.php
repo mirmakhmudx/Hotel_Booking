@@ -87,7 +87,7 @@ final class HotelApiTest extends TestCase
             ->assertExactJson([
                 'title' => 'Unavailable',
                 'status' => 409,
-                'detail' => 'The room is booked for at least one night of this stay.',
+                'detail' => 'The room is booked, or out of service, for at least one night of this stay.', // P12c
             ]);
 
         $this->postJson('/reservations', $this->body('Nora', 'R7', '2026-11-14', '2026-11-16'))

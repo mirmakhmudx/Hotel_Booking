@@ -1,18 +1,29 @@
--- P12b: the payments database - a second database, standing in for the system that holds the guests'
--- money. bin/payments.sh setup runs this once (and the payments service in docker-compose.yml, on its
--- first start). The amounts are in euros.
+-- The payments database - since P12c the card company's: another company's system, standing in for the
+-- bank that holds the guests' money. bin/payments.sh setup runs this once (and the payments service in
+-- docker-compose.yml, on its first start). The amounts are in euros.
 
--- What each guest has. Nobody may spend money they do not have.
+-- What each guest has on their card. Nobody may spend money they do not have; a closed card takes
+-- nothing and gives nothing back.
 CREATE TABLE accounts (
     guest_email text          PRIMARY KEY,
-    balance     numeric(10,2) NOT NULL CHECK (balance >= 0)
+    balance     numeric(10,2) NOT NULL CHECK (balance >= 0),
+    closed      boolean       NOT NULL DEFAULT false
 );
 
--- The deposits taken. One per reservation: a second one for R101 is refused.
+-- P12b: the deposits taken with two-phase commit. Kept as history; P12c no longer writes here.
 CREATE TABLE payments (
     reservation_id text          PRIMARY KEY,
     guest_email    text          NOT NULL,
     amount         numeric(10,2) NOT NULL CHECK (amount > 0)
+);
+
+-- P12c: the card company's own record - one decision per request id, in the same transaction as the money.
+CREATE TABLE charges (
+    request_id     text          PRIMARY KEY,
+    reservation_id text          NOT NULL,
+    guest_email    text          NOT NULL,
+    kind           text          NOT NULL CHECK (kind IN ('charge', 'declined', 'refund', 'void')),
+    amount         numeric(10,2) NOT NULL CHECK (amount >= 0)
 );
 
 INSERT INTO accounts (guest_email, balance) VALUES

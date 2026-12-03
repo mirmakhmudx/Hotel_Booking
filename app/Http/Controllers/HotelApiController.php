@@ -5,20 +5,19 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Api\AvailabilityCache;
-use App\Api\Commit\Outcome;
-use App\Api\Commit\PostgresParticipant;
-use App\Api\Commit\TwoPhaseCommit;
+use App\Api\Saga\BookingSaga;
+use App\Api\Saga\SagaAnswer;
+use App\Api\Saga\SagaOutcome;
 use App\Api\Reads\Reads;
 use App\Api\Reads\ReadYourWrites;
 use App\Api\Stats;
 use App\Hotel\Notifications\CountingNotificationSender;
 use App\Hotel\Reservations\BookingOutcome;
-use App\Hotel\Reservations\BookingResult;
 use App\Hotel\Reservations\BookingService;
 use App\Hotel\Reservations\DateRange;
 use App\Hotel\Reservations\Guest;
-use App\Hotel\Reservations\IdempotencyStore;
 use App\Hotel\Reservations\RequestHash;
+use App\Hotel\Reservations\SpecialRequestEdit;
 use App\Hotel\Reservations\TooMuchContention;
 use App\Hotel\Rooms\Room;
 use App\Hotel\Rooms\RoomCatalog;
@@ -28,7 +27,6 @@ use Illuminate\Http\Request;
 use Illuminate\Database\Eloquent\Collection;
 use Symfony\Component\HttpFoundation\Response;
 use Illuminate\Support\Facades\DB;
-use Throwable;
 
 final class HotelApiController extends Controller
 {
@@ -44,16 +42,21 @@ final class HotelApiController extends Controller
 
     private const REUSED_DETAIL = 'This key was used for a different request.';
 
+    private const EDIT_DETAIL = 'The body must be JSON with specialRequest (1 to 200 characters, or null) and basedOn (an object such as {"A": 1}).';
+
+    private const SPECIAL_REQUEST_LIMIT = 200;
+
+    private const MAX_COUNTER = 1_000_000;
+
     public function __construct(
         private readonly BookingService $booking,
         private readonly RoomCatalog $rooms,
         private readonly Stats $stats,
         private readonly AvailabilityCache $cache,
         private readonly CountingNotificationSender $notifications,
-        private readonly IdempotencyStore $keys,
         private readonly Reads $reads,
         private readonly ReadYourWrites $ownWrites,
-        private readonly TwoPhaseCommit $coordinator,
+        private readonly BookingSaga $saga,
     ) {
     }
 
@@ -143,6 +146,8 @@ final class HotelApiController extends Controller
                 'checkIn' => $found->check_in->toDateString(),
                 'checkOut' => $found->check_out->toDateString(),
                 'status' => $found->status->value,
+                'specialRequest' => $found->special_request, // P12c Step 5
+                'version' => self::versionJson($found->version ?? []),
             ]);
         });
 
@@ -178,142 +183,55 @@ final class HotelApiController extends Controller
         );
         $stay = new DateRange($checkIn, $checkOut);
 
-        // P11: a request with an Idempotency-Key claims it first; one without books as P10 did. has(), not
-        // header(): an empty header is still a key. P12b: either way the booking and its deposit are
-        // written in open transactions in two databases, and the unit of work commits both or neither.
-        $answer = $this->inUnitOfWork(fn (): JsonResponse => $request->headers->has('Idempotency-Key')
-            ? $this->reserveOnce(
-                (string) $request->headers->get('Idempotency-Key'),
-                RequestHash::of($body['guestName'], $body['guestEmail'], $body['room'], $body['checkIn'], $body['checkOut']),
-                $guest,
-                $room,
-                $stay,
-            )
-            : $this->reserveNow($guest, $room, $stay));
+        // P12c: the booking is a saga - hold, charge, confirm. With an Idempotency-Key the key is claimed in
+        // the hold's own transaction (P11). has(), not header(): an empty header is still a key.
+        $key = $request->headers->has('Idempotency-Key') ? (string) $request->headers->get('Idempotency-Key') : null;
+
+        try {
+            $answer = $this->sagaToHttp($this->saga->book($guest, $room, $stay, $key,
+                RequestHash::of($body['guestName'], $body['guestEmail'], $body['room'], $body['checkIn'], $body['checkOut'])));
+        } catch (TooMuchContention) {
+            // P09: the room was too busy to decide (lock_timeout, deadlock, or every optimistic attempt lost).
+            // Nothing was saved, so the guest may simply try again.
+            return Problem::response(503, 'Busy', self::BUSY_DETAIL)->header('Retry-After', '1');
+        }
 
         if ($answer->getStatusCode() === 201) {
-            $this->cache->invalidate(); // after the booking is committed in PostgreSQL
             $this->ownWrites->remember($answer); // P12: her next reads go to the primary for a while
         }
 
         return $answer;
     }
 
-    /** P10's booking path, unchanged. */
-    private function reserveNow(Guest $guest, Room $room, DateRange $stay): JsonResponse
-    {
-        try {
-            return $this->toHttp($this->booking->reserve($guest, $room, $stay));
-        } catch (TooMuchContention) {
-            // P09: the room was too busy to decide (lock_timeout, deadlock, or every optimistic attempt lost).
-            // Nothing was saved, so the guest may simply try again.
-            return Problem::response(503, 'Busy', self::BUSY_DETAIL)->header('Retry-After', '1');
-        }
-    }
-
     /**
-     * P11 Steps 3-5: claim the key, then book, then write the reservation next to the key - all inside
-     * the transaction inOneTransaction() opened, so the key and the booking become real together.
+     * P12c Step 5: the guest's special request, with the version it was based on. One counter per machine,
+     * compared on every edit: accepted and counted, refused as stale, or kept as a clash for the front desk.
      */
-    private function reserveOnce(string $key, string $hash, Guest $guest, Room $room, DateRange $stay): JsonResponse
+    public function editSpecialRequest(Request $request, string $id): JsonResponse
     {
-        // 1. Claim the key. The database decides who was first: a second request with the same key
-        //    waits here for the first one's COMMIT, then finds the key taken.
-        $claim = $this->keys->claim($key, $hash);
+        // The raw body, not $request->json(): Laravel's ConvertEmptyStringsToNull would turn "" into null.
+        $edit = self::parseEdit($request->isJson() ? json_decode($request->getContent(), true) : null, $request->getContent());
 
-        if (! $claim->claimed) {
-            // 2. Seen before. The same request again, or the same key on a different one?
-            if ($claim->storedHash !== $hash) {
-                return Problem::response(422, 'IdempotencyKeyReused', self::REUSED_DETAIL);
-            }
-
-            // The work is not repeated; the answer is. Built the same way as the first time, so the body
-            // is the same byte for byte. notificationFailed is false: the booking is long saved.
-            return $this->toHttp(BookingResult::accepted((string) $claim->storedReservationCode));
+        if ($edit === null) {
+            return Problem::response(400, 'InvalidRequest', self::EDIT_DETAIL);
         }
 
-        // 3. A new key: book exactly as P10 does.
-        $answer = $this->reserveNow($guest, $room, $stay);
+        [$text, $basedOn] = $edit;
+        $result = DB::transaction(fn (): SpecialRequestEdit => $this->booking->editSpecialRequest($id, $text, $basedOn));
 
-        if ($answer->getStatusCode() === 201) {
-            $this->keys->complete($key, (string) $answer->getData(true)['id']); // 4. the key now answers for R101
-        } else {
-            $this->keys->release($key); // refused or busy: a later attempt must be free to try again
+        $answer = match ($result->outcome) {
+            'Applied' => response()->json(['id' => $id, 'specialRequest' => $result->text, 'version' => self::versionJson($result->version)]),
+            'Stale' => Problem::response(409, 'VersionStale', "Your copy is older than the reservation's: read it again, then make your change."),
+            'Clash' => Problem::response(409, 'EditClash', "This change and the reservation's were made without seeing each other. Both are kept; the front desk will decide."),
+            'Ahead' => Problem::response(400, 'InvalidRequest', 'basedOn counts changes on machine A that machine A never made.'),
+            default => Problem::response(404, 'NotFound', "There is no confirmed reservation {$id}."),
+        };
+
+        if ($answer->getStatusCode() === 200) {
+            $this->ownWrites->remember($answer); // P12: her next read must show her new version, not the replica's old one
         }
 
         return $answer;
-    }
-
-    /**
-     * The unit of work for a keyed booking: one transaction for the key and the booking. The answer
-     * decides: a 2xx commits, anything else rolls back - so a refused booking leaves no key behind, and a
-     * crash midway leaves neither the key nor the booking.
-     *
-     * @param  callable(): JsonResponse  $work
-     */
-    /**
-     * One booking request, as one unit of work (P11, then P12b).
-     *
-     * The hotel transaction is opened here; the payments transaction is opened by the payment service
-     * on the first deposit, so a request that took none never touches the payments database.
-     *   - not 2xx                 roll back both: a refused booking leaves no key, no row, no money taken
-     *   - 2xx, no deposit         commit the hotel database alone (a retry answered from its key)
-     *   - 2xx with a deposit      two databases changed: two-phase commit, named after the reservation
-     */
-    private function inUnitOfWork(callable $work): JsonResponse
-    {
-        $hotel = DB::connection();
-        $payments = DB::connection('payments'); // only an object: it connects when a deposit is taken
-        $hotel->beginTransaction();
-
-        try {
-            $answer = $work();
-        } catch (Throwable $failure) {
-            $this->rollBackBoth($hotel, $payments);
-
-            throw $failure;
-        }
-
-        if (! $answer->isSuccessful()) {
-            $this->rollBackBoth($hotel, $payments);
-
-            return $answer;
-        }
-
-        if ($payments->transactionLevel() === 0) {
-            $hotel->commit();
-
-            return $answer;
-        }
-
-        // P12b: two databases changed. They commit together, or neither does.
-        try {
-            $outcome = $this->coordinator->commit((string) $answer->getData(true)['id'], [
-                new PostgresParticipant('booking', $hotel, DB::connection('hotel_commits')),
-                new PostgresParticipant('payment', $payments, DB::connection('payments_commits')),
-            ]);
-        } finally {
-            $this->rollBackBoth($hotel, $payments); // a participant never asked still has its transaction open
-        }
-
-        return $outcome === Outcome::Committed
-            ? $answer
-            : Problem::response(503, 'NotBooked', 'The two databases could not both promise to commit, so nothing was booked.');
-    }
-
-    private function rollBackBoth(\Illuminate\Database\Connection $hotel, \Illuminate\Database\Connection $payments): void
-    {
-        if ($hotel->transactionLevel() > 0) {
-            $hotel->rollBack(0);
-        }
-
-        if ($payments->transactionLevel() > 0) {
-            try {
-                $payments->rollBack(0);
-            } catch (Throwable) {
-                DB::purge('payments'); // the payments database is gone: its session ends, and so does its transaction
-            }
-        }
     }
 
     public function cancel(string $id): Response
@@ -328,19 +246,62 @@ final class HotelApiController extends Controller
         return $this->ownWrites->remember(response()->noContent());
     }
 
-    private function toHttp(BookingResult $result): JsonResponse
+    /** P12c: turns the saga's answer into an HTTP status code and a JSON body (L04). */
+    private function sagaToHttp(SagaAnswer $answer): JsonResponse
     {
-        return match ($result->outcome) {
-            BookingOutcome::Accepted => response()->json([
-                'id' => $result->reservationCode,
-                'status' => 'Confirmed',
-                'notificationFailed' => $result->notificationFailed,
-            ], 201),
-            BookingOutcome::Unavailable => Problem::response(409, 'Unavailable', 'The room is booked for at least one night of this stay.'),
-            BookingOutcome::InvalidDates => Problem::response(400, 'InvalidDates', self::STAY_DETAIL),
-            BookingOutcome::DepositDeclined => Problem::response(402, 'DepositDeclined', 'The deposit for this stay could not be taken.'),
-            BookingOutcome::PaymentsUnavailable => Problem::response(503, 'NotBooked', 'The payments database did not answer, so nothing was booked.'),
+        if ($answer->outcome === SagaOutcome::Booked) {
+            // The confirmation is a row in the same commit as the booking (the outbox): it cannot fail apart.
+            return response()->json(['id' => $answer->reservationId, 'status' => 'Confirmed', 'notificationFailed' => false], 201);
+        }
+
+        return match (true) {
+            $answer->outcome === SagaOutcome::DepositDeclined => Problem::response(402, 'DepositDeclined', 'The card company declined the deposit for this stay. Nothing was taken.'),
+            $answer->outcome === SagaOutcome::RoomWithdrawn => Problem::response(409, 'RoomWithdrawn', 'The room went out of service before the booking could be confirmed. Any deposit taken is being refunded.'),
+            $answer->outcome === SagaOutcome::DepositUnconfirmed => Problem::response(503, 'DepositUnconfirmed', 'The card company did not answer, so nothing was booked. Any deposit it took will be refunded.'),
+            $answer->inProgress => Problem::response(409, 'BookingInProgress', 'This booking is still being made. Send the same request again in a moment.')->header('Retry-After', '1'),
+            $answer->keyReused => Problem::response(422, 'IdempotencyKeyReused', self::REUSED_DETAIL),
+            $answer->refused === BookingOutcome::Unavailable => Problem::response(409, 'Unavailable', 'The room is booked, or out of service, for at least one night of this stay.'),
+            default => Problem::response(400, 'InvalidDates', self::STAY_DETAIL),
         };
+    }
+
+    /**
+     * The special request and the version it was based on, or null if the body is not that.
+     *
+     * @return array{0: ?string, 1: array<string, int>}|null
+     */
+    private static function parseEdit(mixed $body, string $raw): ?array
+    {
+        if (! is_array($body) || ! array_key_exists('specialRequest', $body) || ! array_key_exists('basedOn', $body)) {
+            return null;
+        }
+
+        [$text, $basedOn] = [$body['specialRequest'], $body['basedOn']];
+
+        // null is the only way to say "nothing": an empty text is refused, not stored as a second "nothing".
+        if ($text !== null && (! is_string($text) || mb_strlen($text) < 1 || mb_strlen($text) > self::SPECIAL_REQUEST_LIMIT)) {
+            return null;
+        }
+
+        // basedOn must be a JSON object ({} or {"A": 1}); PHP decodes {} and [] alike, so the raw body decides.
+        $decoded = json_decode($raw);
+        if (! is_array($basedOn) || ! is_object($decoded->basedOn ?? null)) {
+            return null;
+        }
+
+        foreach ($basedOn as $machine => $count) {
+            if (! is_string($machine) || ! is_int($count) || $count < 0 || $count > self::MAX_COUNTER) {
+                return null;
+            }
+        }
+
+        return [$text, $basedOn];
+    }
+
+    /** @param  array<string, int>  $version */
+    private static function versionJson(array $version): object
+    {
+        return (object) $version; // {} rather than [] when nothing has changed yet
     }
 
     private static function parseDate(mixed $text): ?string

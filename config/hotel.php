@@ -31,12 +31,17 @@ return [
     // longer than the lag measured in docs/replica-lag.md.
     'read_your_writes_seconds' => (int) env('HOTEL_READ_YOUR_WRITES_SECONDS', 5),
 
-    // P12b: where deposits are taken. postgres = the payments database, committed together with the
-    // booking by two-phase commit; memory = the four guests' accounts in an array; simulated = always
-    // paid, no account (the tests written before P12b).
+    // P12c: the card company that takes the deposit. postgres = its database (connection `payments`);
+    // memory = the four guests' cards in an array; simulated = always charged (the tests written before P12c).
     'payments' => env('HOTEL_PAYMENTS', 'postgres'),
 
-    // P12b Step 5: 1 stops the app right after the decision is written, before either database is told.
-    // artisan serve passes shell variables to the server only with --no-reload.
-    'crash_between_phases' => (bool) env('HOTEL_CRASH_BETWEEN_PHASES', false),
+    // P12c: outbox = the confirmation is a row in the booking's own transaction, delivered by
+    // `php artisan hotel:outbox`; queue = P10's bounded queue (Step 1 shows what it loses).
+    'notifications' => env('HOTEL_NOTIFICATIONS', 'outbox'),
+
+    // P12c crash switches. artisan serve passes shell variables to its server only with --no-reload.
+    // Step 4: stop the app after the card company took the money and before saga_runs says so.
+    'crash_after_charge' => (bool) env('HOTEL_CRASH_AFTER_CHARGE', false),
+    // Step 2: stop `hotel:outbox` after a note is published and before it is marked sent.
+    'crash_before_mark' => (bool) env('HOTEL_CRASH_BEFORE_MARK', false),
 ];

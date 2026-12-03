@@ -36,3 +36,4 @@ Thumbs.db
 
 # a local redis-server writes its snapshot here
 dump.rdb
+p1*.sh

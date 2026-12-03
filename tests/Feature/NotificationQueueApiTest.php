@@ -16,7 +16,7 @@ final class NotificationQueueApiTest extends TestCase
 
     public function test_a_booking_answers_at_once_and_the_worker_sends_the_email_later(): void
     {
-        config(['hotel.email_seconds' => 1, 'hotel.queue' => 'memory', 'hotel.queue_capacity' => 10]);
+        config(['hotel.email_seconds' => 1, 'hotel.queue' => 'memory', 'hotel.queue_capacity' => 10, 'hotel.notifications' => 'queue']); // P12c: the outbox is the default
         Room::create(['number' => 'R7', 'type' => 'Standard']);
 
         $started = microtime(true);

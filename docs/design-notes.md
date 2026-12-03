@@ -387,3 +387,52 @@ Decision: docs/adr-003-booking-concurrency.md (the constraint, the row lock in f
   + 4 real two-phase commits against `hotel_payments_test`, skipped when it is missing).
 - openapi.yaml 1.6.0 (1.5.0 was P12): 402 DepositDeclined, 503 NotBooked.
 - Decision: docs/adr-007-two-phase-commit.md. Measured: docs/two-phase-cost.md. Traced: docs/two-databases.md.
+
+# P12c design notes
+
+If the hotel could keep its own money, the deposit would move inside one database - a table beside the
+reservations, committed with the booking - and the saga, its in-tray and its refunds would disappear.
+
+## Step 1 · The confirmation that is never sent
+- Laravel's P10 queue lives in Redis, not in the app's memory, so killing `php artisan serve` loses nothing.
+  What loses the email is killing the worker (`hotel:notifications`) while it sends: it has already taken the
+  confirmation off the list. `HOTEL_NOTIFICATIONS=queue` brings P10's path back to show it.
+
+## Step 2 · The outbox and the relay
+- `OutboxNotificationSender` writes the note on the default connection - the booking's own transaction. The
+  saga's confirm step calls it with no try: a note that cannot be written fails the step. reserve() (the demo,
+  the race tools, the service tests) keeps P10's R6 rule.
+- `php artisan hotel:outbox` is the relay and the email service in one loop (artisan serve cannot run a
+  background loop). Each has its own database connection and its own broker connection. `--once` for the tests.
+- The broker is a Redis Stream on a second Redis: `bash bin/broker.sh start` (port 6381, appendfsync always,
+  files in ~/hotel-broker); docker-compose.yml's `broker` service for the Docker version.
+- `HOTEL_CRASH_BEFORE_MARK=1 php artisan hotel:outbox` stops after publishing and before marking.
+
+## Step 3 · The booking as a saga
+- Payments' contract is `CardCompany` (charge, refund, each with a request id); `PostgresCardCompany` is the given
+  card company on the `payments` connection (hotel_payments, `charges` and `accounts.closed` added by
+  `bash bin/payments.sh setup`). P12b's PaymentService, the coordinator and their tests are deleted.
+- Rooms gains `FrontDesk` (rooms.in_service). Reservations gains Pending, `hold`, `canConfirm`, `confirm`,
+  `release`; the overlap constraint and P09's atomic insert count Pending too.
+- `App\Api\Saga`: BookingSaga, SagaRun, SagaLog (Postgres / in memory), HotelWork, SagaAnswer. One step = one
+  `DB::transaction()`; every step after the first starts with the compare-and-set on saga_runs.
+- Reservation codes come from the INSERT (R101), so the charge request id `c-R101` is made in the hold step,
+  right after the reservation is saved, and stored in saga_runs before anything is charged.
+
+## Step 4 · When a later step is refused
+- `HOTEL_CRASH_AFTER_CHARGE=1 php artisan serve --port=5080 --no-reload` kills the server after the charge.
+- "The app starts" = `php artisan hotel:recover && php artisan serve --port=5080`: hotel:recover drives every
+  unfinished run on before a single request is taken.
+
+## Step 5 · One counter per machine
+- `PUT /reservations/{id}/special-request` with `{"specialRequest": ..., "basedOn": {...}}`; `Versions::compare` and
+  `advance` in the Reservations module; the row is read `FOR UPDATE`, so two edits are compared one after the other.
+- The body is decoded from the raw content: Laravel's ConvertEmptyStringsToNull would turn "" into null, and an
+  empty request must be refused, not stored as a second "nothing". `{}` and `[]` look alike in PHP, so the raw
+  JSON decides that basedOn is an object.
+
+## After
+- Tests: 107 green - P12b's 9 two-phase commit tests deleted, and added: 3 outbox, 5 saga and 4 version unit
+  tests; 4 saga API tests, 3 special-request tests, 3 against the card company's database
+  (hotel_payments_test) and 1 end to end through the broker (skipped while it is down).
+- openapi.yaml 1.7.0 (1.6.0 was P12b). Decision: docs/adr-008-sagas-and-one-database.md; ADR-007 superseded.

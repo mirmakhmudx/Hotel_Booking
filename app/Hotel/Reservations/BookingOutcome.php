@@ -9,8 +9,6 @@ enum BookingOutcome: string
     case Accepted = 'Accepted';
     case Unavailable = 'Unavailable';
     case InvalidDates = 'InvalidDates';
-    // P12b: the guest's account cannot pay the deposit.
-    case DepositDeclined = 'DepositDeclined';
-    // P12b: the payments database did not answer.
-    case PaymentsUnavailable = 'PaymentsUnavailable';
+    // P12c: the saga's first step went through - the room is held (Pending), nothing is paid yet.
+    case Held = 'Held';
 }

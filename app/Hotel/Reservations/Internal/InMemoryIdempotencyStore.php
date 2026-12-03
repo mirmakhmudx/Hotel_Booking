@@ -37,6 +37,11 @@ final class InMemoryIdempotencyStore implements IdempotencyStore
     }
 
     /** In PostgreSQL the rolled-back transaction does this as well; here it is explicit. */
+    public function releaseFor(string $reservationCode): void
+    {
+        $this->keys = array_filter($this->keys, static fn (array $row): bool => $row['code'] !== $reservationCode);
+    }
+
     public function release(string $key): void
     {
         unset($this->keys[$key]);
