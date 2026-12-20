@@ -2,8 +2,9 @@
 
 declare(strict_types=1);
 
-namespace App\Hotel\Notifications\Internal\Outbox;
+namespace App\Hotel\Notifications\Internal\Email;
 
+use App\Broker\Delivery;
 use App\Hotel\Notifications\NotificationSender;
 use Closure;
 

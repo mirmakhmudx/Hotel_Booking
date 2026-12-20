@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
-use App\Hotel\Notifications\Internal\Outbox\EmailService;
-use App\Hotel\Notifications\Internal\Outbox\OutboxRelay;
-use App\Hotel\Notifications\Internal\Outbox\PostgresEmailLog;
-use App\Hotel\Notifications\Internal\Outbox\PostgresOutbox;
-use App\Hotel\Notifications\Internal\Outbox\RedisStreamBroker;
+use App\Hotel\Notifications\Internal\Email\EmailService;
+use App\Hotel\Reservations\Internal\Outbox\OutboxRelay;
+use App\Hotel\Notifications\Internal\Email\PostgresEmailLog;
+use App\Hotel\Reservations\Internal\Outbox\PostgresOutbox;
+use App\Broker\RedisStreamBroker;
 use App\Providers\HotelServiceProvider;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Redis\Factory as RedisFactory;

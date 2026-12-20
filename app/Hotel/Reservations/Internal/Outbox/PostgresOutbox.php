@@ -2,8 +2,9 @@
 
 declare(strict_types=1);
 
-namespace App\Hotel\Notifications\Internal\Outbox;
+namespace App\Hotel\Reservations\Internal\Outbox;
 
+use App\Hotel\Notifications\Note;
 use Illuminate\Database\Connection;
 
 /** The outbox table, inside one transaction of the relay's own connection. */

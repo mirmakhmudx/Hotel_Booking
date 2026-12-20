@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
-namespace App\Hotel\Notifications\Internal\Outbox;
+namespace App\Broker;
+
+use App\Hotel\Notifications\Note;
 
 /**
  * One note as the broker handed it over. $entryId is the broker's id for this copy: a note published

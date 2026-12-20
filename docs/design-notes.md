@@ -448,3 +448,27 @@ quality-scenarios.md S7, the draw.io page "Service boundaries").
   scored 0 for "stay one app": the split buys separate releases (S7), not a separate process.
 - Before the notification service can be released alone, both teams must agree on the note: its fields
   (reservation id, guest email, room, dates) and that a field is never renamed or removed without both.
+
+# P14 design notes
+
+## Step 2 · Move, do not rewrite
+- `git mv` for every file: the outbox writer and the relay to `app/Hotel/Reservations/Internal/Outbox`, the
+  broker client (`RedisStreamBroker`, `Publisher`, `Delivery`) to `app/Broker` (shared), `Note` to the
+  Notifications contract, the email service to `app/Hotel/Notifications/Internal/Email`. Only namespaces and
+  `use` lines changed; the three P06 architecture checks still pass - Reservations' internal code uses only
+  Notifications' public `Note`, `Confirmation` and `NotificationSender`.
+
+## Step 3 · notifications.emails
+- Laravel builds the database with migrations, not db/init.sql: `2026_12_20_000008_p14_notifications_schema`
+  is the init.sql change, `db/move-emails.sql` the sheet's statement for an old database. The migration
+  tolerates both orders, and `migrate:fresh`, which drops only the `public` schema's tables.
+- `search_path` stays `public`: adding `notifications` to it would let plain `emails` work again and hide
+  exactly the reach the table test looks for.
+
+## Step 4 · The table test
+- `tests/Unit/TableOwnershipTest.php`, two rules, the sheet's regex. Laravel's "main" is `app/Providers`.
+
+## After
+- Tests: 109 green (107 + 2 table rules). No HTTP answer changed, so openapi.yaml stays 1.7.0.
+- docs/clean-module.md; draw.io page "Modules" redrawn with the two schemas, the shared broker client and
+  the rule.

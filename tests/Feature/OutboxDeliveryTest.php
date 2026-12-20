@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
-use App\Hotel\Notifications\Internal\Outbox\RedisStreamBroker;
+use App\Broker\RedisStreamBroker;
 use App\Hotel\Rooms\Room;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Support\Facades\DB;
@@ -45,7 +45,7 @@ final class OutboxDeliveryTest extends TestCase
         DB::table('outbox')->where('id', 9001)->update(['sent' => false]);
         $this->artisan('hotel:outbox', ['--once' => true])->expectsOutputToContain('Note 9001 again: already handled, no second email.')->assertExitCode(0);
 
-        $this->assertSame([9001], DB::table('emails')->pluck('note_id')->map(fn ($id): int => (int) $id)->all());
+        $this->assertSame([9001], DB::table('notifications.emails')->pluck('note_id')->map(fn ($id): int => (int) $id)->all());
         $this->assertSame(2, (new RedisStreamBroker(Redis::connection('broker')))->length(), 'the stream has note 9001 twice');
     }
 }

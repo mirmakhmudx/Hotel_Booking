@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
-namespace App\Hotel\Notifications\Internal\Outbox;
+namespace App\Hotel\Reservations\Internal\Outbox;
 
+use App\Broker\Publisher;
+use App\Hotel\Notifications\Note;
 use Closure;
 
 /** P12c Step 2: the relay - publish first, then mark. */

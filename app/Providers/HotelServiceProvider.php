@@ -21,7 +21,7 @@ use App\Hotel\Notifications\Internal\EmailNotificationSender;
 use App\Hotel\Notifications\Internal\InMemoryBoundedQueue;
 use App\Hotel\Notifications\Internal\NoQueueCounts;
 use App\Hotel\Notifications\Internal\NotificationWorker;
-use App\Hotel\Notifications\Internal\Outbox\OutboxNotificationSender;
+use App\Hotel\Reservations\Internal\Outbox\OutboxNotificationSender;
 use App\Hotel\Notifications\Internal\QueuedNotificationSender;
 use App\Hotel\Notifications\Internal\RedisBoundedQueue;
 use App\Hotel\Notifications\NotificationSender;

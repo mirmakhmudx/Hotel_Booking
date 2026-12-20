@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Hotel\Notifications\Internal\Outbox;
+namespace App\Hotel\Notifications\Internal\Email;
 
 /** The email service's record of every note it has acted on. */
 interface EmailLog

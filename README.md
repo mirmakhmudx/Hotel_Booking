@@ -1,6 +1,6 @@
 # Hotel booking
 
-The course project of the software design practices P03–P12c: a small hotel takes bookings on its
+The course project of the software design practices P03–P14: a small hotel takes bookings on its
 website and at the reception desk, and one room never has two guests on the same night.
 
 Built with PHP 8.3 and Laravel 13 instead of the six languages of the activity sheets; every
@@ -20,6 +20,8 @@ practice's requirements are mapped onto Laravel (see `docs/design-notes.md`, "La
 | P12 | Read replica: GET /reservations/{id}, reads that may be a moment old go to the replica, read-your-writes cookie for 5 s, fallback to the primary | `bin/replica.sh`, `docs/replica-lag.md`, `docs/adr-006-read-replica.md`, `tests/Feature/ReadReplicaTest.php` |
 | P12b | A deposit of 120 EUR a night in a second database (payments), committed with the booking by two-phase commit; 402 DepositDeclined, 503 NotBooked; the coordinator killed between the phases and finished by hand | `bin/payments.sh`, `docs/two-databases.md`, `docs/two-phase-cost.md`, `docs/adr-007-two-phase-commit.md` |
 | P12c | The confirmation as an outbox row (relay, broker, email service), the booking as a saga with a card company (hold, charge, confirm; refund; in-tray), version vectors on the special request | `bin/broker.sh`, `php artisan hotel:outbox`, `php artisan hotel:recover`, `docs/outbox-trace.md`, `docs/saga-trace.md`, `docs/clash-report.md`, `docs/adr-008-sagas-and-one-database.md` |
+| P13 | Which part deserves its own service: inventory, call vs event failures, scorecard - no code change | `docs/service-boundaries.md`, `docs/scorecard.md`, `docs/adr-009-notifications-service.md` |
+| P14 | Notifications as a clean module: outbox code moved to Reservations, `notifications.emails` in its own schema, a table-ownership test | `docs/clean-module.md`, `db/move-emails.sql`, `tests/Unit/TableOwnershipTest.php` |
 
 ## Start it
 
@@ -109,6 +111,7 @@ Whatever the strategy, the database constraint `reservations_no_double_booking` 
 
 ```text
 app/Hotel/{Rooms,Reservations,Payments,Notifications}/   the four modules; Internal/ is private
+app/Broker/                                               the broker client both sides share (P14)
 app/Providers/HotelServiceProvider.php                    the wiring: picks the Internal classes
 app/Http/, app/Api/, routes/api.php                       the HTTP API, the cache and /stats
 app/Console/                                              demo, race, show and the notification worker

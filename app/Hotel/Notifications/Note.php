@@ -2,9 +2,8 @@
 
 declare(strict_types=1);
 
-namespace App\Hotel\Notifications\Internal\Outbox;
+namespace App\Hotel\Notifications;
 
-use App\Hotel\Notifications\Confirmation;
 use Carbon\CarbonImmutable;
 
 /** P12c Step 2: one row of the outbox - "somebody must be told" - as the relay and the email service see it. */

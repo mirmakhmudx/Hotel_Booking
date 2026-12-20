@@ -2,8 +2,9 @@
 
 declare(strict_types=1);
 
-namespace App\Hotel\Notifications\Internal\Outbox;
+namespace App\Broker;
 
+use App\Hotel\Notifications\Note;
 use Illuminate\Redis\Connections\Connection;
 use RuntimeException;
 
