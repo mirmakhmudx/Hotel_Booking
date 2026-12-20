@@ -436,3 +436,15 @@ reservations, committed with the booking - and the saga, its in-tray and its ref
   tests; 4 saga API tests, 3 special-request tests, 3 against the card company's database
   (hotel_payments_test) and 1 end to end through the broker (skipped while it is down).
 - openapi.yaml 1.7.0 (1.6.0 was P12b). Decision: docs/adr-008-sagas-and-one-database.md; ADR-007 superseded.
+
+# P13 design notes
+
+No code changed: only docs/ (service-boundaries.md, scorecard.md, adr-009-notifications-service.md,
+quality-scenarios.md S7, the draw.io page "Service boundaries").
+
+- The two failures were caused on the running app, not on empty databases: R149 (broker stopped, 201) and
+  R150 (card company stopped, 503 DepositUnconfirmed, voided by `hotel:recover`).
+- Laravel already runs the relay and the email service in their own process (`hotel:outbox`), so S3 is
+  scored 0 for "stay one app": the split buys separate releases (S7), not a separate process.
+- Before the notification service can be released alone, both teams must agree on the note: its fields
+  (reservation id, guest email, room, dates) and that a field is never renamed or removed without both.
