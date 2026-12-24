@@ -1,10 +1,33 @@
 # Hotel booking
 
-The course project of the software design practices P03–P14: a small hotel takes bookings on its
-website and at the reception desk, and one room never has two guests on the same night.
+A hotel booking API built around one hard rule: **one room never has two guests on the same night**, even when two people press "Book" at the same moment.
 
-Built with PHP 8.3 and Laravel 13 instead of the six languages of the activity sheets; every
-practice's requirements are mapped onto Laravel (see `docs/design-notes.md`, "Laravel mapping").
+PHP 8.3 · Laravel 13 · PostgreSQL · Redis · PHPUnit · OpenAPI
+
+## What it shows
+
+- **No double booking**: row locks in the application and an exclusion constraint in PostgreSQL as the last line of defence, tested with real two-process races
+- **Safe retries**: an `Idempotency-Key` is claimed in the same transaction as the booking
+- **Reliable messages**: confirmations go through a transactional outbox, a relay and a broker
+- **Payments as a saga**: hold, charge, confirm, and a refund when a later step fails
+- **Fast reads**: cache-aside search in Redis and a PostgreSQL read replica with read-your-writes
+- **Modular monolith**: four modules with tested borders, and an architecture decision record for each big choice
+
+```mermaid
+flowchart LR
+  G[Guest] -->|POST /reservations| A[Laravel API]
+  G -->|GET /rooms/availability| A
+  A <-->|search cache| R[(Redis)]
+  A -->|booking + outbox row, one transaction| P[(PostgreSQL)]
+  P -->|replication| Q[(Read replica)]
+  A -->|hold, charge, refund| C[Card company]
+  P --> O[Outbox relay] --> B[[Broker]] --> E[Email service]
+```
+
+## How it grew
+
+This is the course project of the software design practices P03–P14, extended one practice at a time.
+Requirements are mapped onto Laravel in `docs/design-notes.md`.
 
 | Practice | What it added | Where to look |
 |---|---|---|
@@ -119,3 +142,7 @@ database/migrations/                                      tables and the exclusi
 docs/                                                     requirements, design notes, ADRs, diagrams
 tools/                                                    measure, race-http, api-check, burst, queue-trace
 ```
+
+## Author
+
+Mirmakhmud Kamilov · [GitHub](https://github.com/mirmakhmudx) · [LinkedIn](https://www.linkedin.com/in/mirmakhmud-kamilov-a2bb53335)
